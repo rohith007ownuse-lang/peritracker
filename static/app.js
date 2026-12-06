@@ -40,7 +40,7 @@ const RGX = {
   UNCONFIRMED: "bg-bad",
 };
 /* ── STATE ────────────────────────────────────────────────────────────── */
-function isAdmin() { return !!(state.user && state.user.role === "admin"); }
+function isAdmin() { return !!(state.user && (state.user.role === "super_admin" || state.user.role === "dept_admin")); }
 const state = {
   token: null,
   user: null,
@@ -373,6 +373,8 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('faculty')">Faculty</button>
         <button class="btn small" onclick="switchAdminTab('departments')">Departments</button>
         <button class="btn small" onclick="switchAdminTab('announcements')">Announcements</button>
+        <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
+        <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
         <button class="btn small" onclick="navigate('mapEditor')">Locations (map)</button>
       </div>
       <div id="adminBody"><p class="muted">Loading…</p></div>
@@ -388,6 +390,8 @@ async function switchAdminTab(tab) {
   if (tab === "faculty") await renderAdminFaculty(body);
   else if (tab === "departments") await renderAdminDepartments(body);
   else if (tab === "announcements") await renderAdminAnnouncements(body);
+  else if (tab === "users") await renderAdminUsers(body);
+  else if (tab === "audit") await renderAdminAudit(body);
 }
 
 async function renderAdminFaculty(body) {
@@ -574,6 +578,44 @@ async function deleteAdminAnnouncement(id) {
     toast("Deleted");
     await renderAdminAnnouncements($("#adminBody"));
   } catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminUsers(body) {
+  let users = [];
+  try { users = await api("/api/admin/users"); } catch (e) { users = []; }
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Users & Roles</h3>
+    <div id="auList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#auList");
+  list.innerHTML = users.map(u => `
+    <div class="card" style="padding:10px;margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <div style="flex:1"><b>${u.name}</b> <span class="muted small">${u.email}</span><br/><span class="muted small">role: ${u.role}</span></div>
+      <select onchange="setUserRole(${u.id}, this.value)" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
+        ${["student","campus_editor","faculty","dept_admin","super_admin"].map(r => `<option value="${r}" ${r===u.role?'selected':''}>${r}</option>`).join("")}
+      </select>
+    </div>
+  `).join("") || "<p class='muted'>No users.</p>";
+}
+async function setUserRole(id, role) {
+  try { await api("/api/admin/users/" + id + "/role?role=" + encodeURIComponent(role), { method: "PUT" }); toast("Role updated"); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminAudit(body) {
+  let logs = [];
+  try { logs = await api("/api/admin/audit"); } catch (e) { logs = []; }
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Audit Log</h3>
+    <div id="alList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#alList");
+  list.innerHTML = logs.map(l => `
+    <div class="card" style="padding:8px;margin-bottom:4px;font-size:.85rem">
+      <b>${l.action}</b> ${l.entity}${l.entity_id ? ' #' + l.entity_id : ''} — <span class="muted">${l.user_email || 'system'}</span>
+      <div class="muted small">${l.created_at}${l.details ? ' · ' + l.details : ''}</div>
+    </div>
+  `).join("") || "<p class='muted'>No audit entries.</p>";
 }
 
 async function renderMapEditor() {

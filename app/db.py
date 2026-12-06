@@ -203,6 +203,19 @@ CREATE TABLE IF NOT EXISTS announcements (
     FOREIGN KEY (author_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_announcements_created ON announcements(created_at);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    user_email TEXT,
+    action TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id INTEGER,
+    details TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
 """
 
 DEPARTMENTS = [

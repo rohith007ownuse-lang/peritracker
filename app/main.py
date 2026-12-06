@@ -227,6 +227,16 @@ def require_faculty(user=Depends(require_ready)):
     return user
 
 
+def _audit(c, user, action, entity, entity_id=None, details=None):
+    try:
+        c.execute(
+            "INSERT INTO audit_log (user_id, user_email, action, entity, entity_id, details) VALUES (?,?,?,?,?,?)",
+            (user.get("id"), user.get("email"), action, entity, entity_id, details),
+        )
+    except Exception:
+        pass
+
+
 def _new_session(c, user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     c.execute(
@@ -576,6 +586,7 @@ def add_location(body: LocationIn, user=Depends(require_admin)):
              body.x, body.y, body.w, body.h),
         )
         row = c.execute("SELECT * FROM locations WHERE id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "location", cur.lastrowid, body.name.strip())
     return dict(row)
 
 
@@ -593,6 +604,7 @@ def update_location(location_id: int, body: LocationIn, user=Depends(require_adm
              body.x, body.y, body.w, body.h, location_id),
         )
         row = c.execute("SELECT * FROM locations WHERE id = ?", (location_id,)).fetchone()
+        _audit(c, user, "update", "location", location_id, body.name.strip())
     return dict(row)
 
 
@@ -602,6 +614,7 @@ def delete_location(location_id: int, user=Depends(require_admin)):
         cur = c.execute("DELETE FROM locations WHERE id = ?", (location_id,))
         if cur.rowcount == 0:
             raise HTTPException(404, "Location not found")
+        _audit(c, user, "delete", "location", location_id, None)
     return {"ok": True}
 
 
@@ -651,6 +664,7 @@ def create_faculty(body: FacultyIn, user=Depends(require_admin)):
             (body.name.strip(), body.department_id, body.designation.strip(), (body.specialization or "").strip() or None, 1 if body.visible else 0),
         )
         row = c.execute("SELECT f.*, d.name AS department_name, d.short AS department_short FROM faculty f JOIN departments d ON d.id=f.department_id WHERE f.id=?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "faculty", cur.lastrowid, body.name.strip())
     return dict(row)
 
 
@@ -666,6 +680,7 @@ def update_faculty(faculty_id: int, body: FacultyIn, user=Depends(require_admin)
             (body.name.strip(), body.department_id, body.designation.strip(), (body.specialization or "").strip() or None, 1 if body.visible else 0, faculty_id),
         )
         row = c.execute("SELECT f.*, d.name AS department_name, d.short AS department_short FROM faculty f JOIN departments d ON d.id=f.department_id WHERE f.id=?", (faculty_id,)).fetchone()
+        _audit(c, user, "update", "faculty", faculty_id, body.name.strip())
     return dict(row)
 
 
@@ -675,6 +690,7 @@ def delete_faculty(faculty_id: int, user=Depends(require_admin)):
         cur = c.execute("DELETE FROM faculty WHERE id = ?", (faculty_id,))
         if cur.rowcount == 0:
             raise HTTPException(404, "Faculty not found")
+        _audit(c, user, "delete", "faculty", faculty_id, None)
     return {"ok": True}
 
 
@@ -686,6 +702,7 @@ def create_department(body: DepartmentIn, user=Depends(require_admin)):
         except sqlite3.IntegrityError:
             raise HTTPException(409, "Department already exists")
         row = c.execute("SELECT id, name, short FROM departments WHERE id=?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "department", cur.lastrowid, body.name.strip())
     return dict(row)
 
 
@@ -699,6 +716,7 @@ def update_department(dept_id: int, body: DepartmentIn, user=Depends(require_adm
         except sqlite3.IntegrityError:
             raise HTTPException(409, "Department already exists")
         row = c.execute("SELECT id, name, short FROM departments WHERE id=?", (dept_id,)).fetchone()
+        _audit(c, user, "update", "department", dept_id, body.name.strip())
     return dict(row)
 
 
@@ -710,7 +728,34 @@ def delete_department(dept_id: int, user=Depends(require_admin)):
         cur = c.execute("DELETE FROM departments WHERE id=?", (dept_id,))
         if cur.rowcount == 0:
             raise HTTPException(404, "Department not found")
+        _audit(c, user, "delete", "department", dept_id, None)
     return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def admin_users(user=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute("SELECT id, name, email, role, department_id, created_at FROM users ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.put("/api/admin/users/{user_id}/role")
+def set_user_role(user_id: int, role: str = Query(...), admin=Depends(require_admin)):
+    if role not in ("student", "campus_editor", "faculty", "dept_admin", "super_admin"):
+        raise HTTPException(400, "Invalid role")
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
+            raise HTTPException(404, "User not found")
+        c.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        _audit(c, admin, "set_role", "user", user_id, role)
+    return {"ok": True}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = Query(default=50, le=200), admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
 
 
 @app.get("/api/admin/disputes")
@@ -1084,6 +1129,7 @@ def create_announcement(body: AnnouncementIn, user=Depends(require_admin)):
             (body.title.strip(), (body.body or "").strip() or None, (body.image_url or "").strip() or None, 1 if body.pinned else 0, body.department_id, user["id"]),
         )
         row = c.execute("SELECT a.id, a.title, a.body, a.image_url, a.pinned, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "announcement", cur.lastrowid, body.title.strip())
     return dict(row)
 
 
@@ -1097,6 +1143,7 @@ def update_announcement(aid: int, body: AnnouncementIn, user=Depends(require_adm
             (body.title.strip(), (body.body or "").strip() or None, (body.image_url or "").strip() or None, 1 if body.pinned else 0, body.department_id, aid),
         )
         row = c.execute("SELECT a.id, a.title, a.body, a.image_url, a.pinned, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (aid,)).fetchone()
+        _audit(c, user, "update", "announcement", aid, body.title.strip())
     return dict(row)
 
 
@@ -1106,6 +1153,7 @@ def delete_announcement(aid: int, user=Depends(require_admin)):
         cur = c.execute("DELETE FROM announcements WHERE id = ?", (aid,))
         if cur.rowcount == 0:
             raise HTTPException(404, "Announcement not found")
+        _audit(c, user, "delete", "announcement", aid, None)
     return {"ok": True}
 
 
