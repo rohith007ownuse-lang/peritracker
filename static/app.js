@@ -135,6 +135,7 @@ function renderScreen(screen) {
     case "notifications": renderNotifications(); break;
     case "assistant": renderAssistant(); break;
     case "complaints": renderComplaints(); break;
+    case "emergency": renderEmergency(); break;
     case "events": renderEvents(); break;
     default: renderLogin();
   }
@@ -977,6 +978,36 @@ function showCreateEvent() {
     .then(() => { toast("Created"); loadEvents(); }).catch(e => toast("Failed: " + e.message));
 }
 
+async function renderEmergency() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Emergency</span></div></div>
+    <main style="padding:12px"><div id="emList"><p class="muted">Loading…</p></div></main>
+  `;
+  renderBottomNav("home");
+  try {
+    const data = await api("/api/emergency");
+    localStorage.setItem("st_emergency", JSON.stringify(data));
+    const list = $("#emList");
+    list.innerHTML = data.map(e => `
+      <div class="card" style="padding:12px;margin-bottom:8px">
+        <div style="font-weight:700">${e.label}</div>
+        <div style="color:var(--accent);font-size:1.1rem;margin-top:4px">${e.value}</div>
+        <div class="muted small">${e.kind}</div>
+      </div>
+    `).join("") || "<p class='muted'>No contacts.</p>";
+  } catch (e) {
+    // offline fallback
+    const cached = localStorage.getItem("st_emergency");
+    if (cached) {
+      const data = JSON.parse(cached);
+      $("#emList").innerHTML = data.map(e => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="font-weight:700">${e.label}</div><div style="color:var(--accent);font-size:1.1rem;margin-top:4px">${e.value}</div></div>`).join("");
+    } else {
+      $("#emList").innerHTML = "<p class='muted'>Offline and no cached info.</p>";
+    }
+  }
+}
+
 async function renderMapEditor() {
   if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
@@ -1405,6 +1436,10 @@ function renderProfile() {
         <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px;color:var(--gold)">🪙</div><div id="profileTokens" style="font-size:1.2rem;font-weight:700">${state.tokens || 0}</div><div style="color:var(--muted);font-size:.8rem">Tokens</div></div>
         <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px;color:var(--accent)">📄</div><div id="profileReports" style="font-size:1.2rem;font-weight:700">${(state._pointsData && state._pointsData.stats && state._pointsData.stats.reports) || 0}</div><div style="color:var(--muted);font-size:.8rem">Reports</div></div>
       </div>
+      <section class="card" style="padding:12px;margin-bottom:12px">
+        <h3 style="margin:0 0 8px">My Badges</h3>
+        <div id="profileBadges"><p class="muted small">Loading…</p></div>
+      </section>
       <section class="card" style="padding:0;overflow:hidden">
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">📍</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">🎗️</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
@@ -1421,6 +1456,15 @@ function renderProfile() {
     </main>
     ${renderBottomNav("profile")}
   `;
+  loadProfileBadges();
+}
+async function loadProfileBadges() {
+  try {
+    const data = await api("/api/me/badges");
+    const box = $("#profileBadges");
+    if (!box) return;
+    box.innerHTML = (data || []).map(b => `<span style="display:inline-block;margin:2px;padding:4px 8px;border-radius:6px;background:var(--card2);border:1px solid var(--line)">${b.icon || '🏅'} ${b.name}</span>`).join("") || "<p class='muted small'>No badges yet.</p>";
+  } catch (e) {}
 }
 
 /* ── SCREEN: Announcements ─────────────────────────────────────────── */
@@ -1586,6 +1630,10 @@ function loadHomeData() {
         <div class="card" onclick="navigate('complaints')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🔧</div>
           <div><div style="font-weight:700;font-size:.95rem">Complaints</div><div style="color:var(--muted);font-size:.8rem">Report issues</div></div>
+        </div>
+        <div class="card" onclick="navigate('emergency')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:#ef4444;display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🚨</div>
+          <div><div style="font-weight:700;font-size:.95rem">Emergency</div><div style="color:var(--muted);font-size:.8rem">Contacts & info</div></div>
         </div>
         <div class="card" onclick="navigate('events')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📅</div>

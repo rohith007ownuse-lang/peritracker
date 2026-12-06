@@ -1417,6 +1417,29 @@ def event_registrations(event_id: int, user=Depends(require_admin)):
     return [dict(r) for r in rows]
 
 
+# ---------- emergency contacts ----------
+
+@app.get("/api/emergency")
+def emergency_info():
+    with conn() as c:
+        rows = c.execute("SELECT * FROM emergency_contacts ORDER BY sort_order").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/me/badges")
+def my_badges(user=Depends(current_user)):
+    with conn() as c:
+        rows = c.execute("SELECT b.code, b.name, b.description, b.icon, ub.awarded_at FROM user_badges ub JOIN badges b ON b.id=ub.badge_id WHERE ub.user_id = ? ORDER BY ub.awarded_at DESC", (user["id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/badges")
+def list_badges():
+    with conn() as c:
+        rows = c.execute("SELECT * FROM badges ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
 # ---------- complaints / maintenance ----------
 
 @app.post("/api/complaints")

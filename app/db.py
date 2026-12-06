@@ -304,6 +304,30 @@ CREATE TABLE IF NOT EXISTS event_registrations (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);
+
+CREATE TABLE IF NOT EXISTS emergency_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    value TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'phone',
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS badges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT,
+    icon TEXT
+);
+CREATE TABLE IF NOT EXISTS user_badges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    badge_id INTEGER NOT NULL,
+    awarded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, badge_id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (badge_id) REFERENCES badges(id)
+);
 """
 
 DEPARTMENTS = [
@@ -531,3 +555,22 @@ def init_db():
             )
         _refresh_locations(c)
         _seed_extras(c)
+        if c.execute("SELECT COUNT(*) FROM emergency_contacts").fetchone()[0] == 0:
+            c.executemany(
+                "INSERT INTO emergency_contacts (label, value, kind, sort_order) VALUES (?,?,?,?)",
+                [
+                    ("Campus Security", "100", "phone", 1),
+                    ("Medical Emergency", "108", "phone", 2),
+                    ("Main Gate", "Gate 1, PERI Institute", "location", 3),
+                    ("Admin Office", "admin@campus.local", "email", 4),
+                ],
+            )
+        if c.execute("SELECT COUNT(*) FROM badges").fetchone()[0] == 0:
+            c.executemany(
+                "INSERT INTO badges (code, name, description, icon) VALUES (?,?,?,?)",
+                [
+                    ("first_report", "First Report", "Submitted your first faculty location report", "🎯"),
+                    ("verifier", "Verifier", "Verified 5 reports", "✅"),
+                    ("contributor", "Contributor", "Made 10 accepted contributions", "⭐"),
+                ],
+            )
