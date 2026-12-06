@@ -1117,7 +1117,7 @@ async function afterLogin(user) {
 function showAuth(mode) { if (mode === "register") showRegister(); else showLogin(); }
 function showForgot() { toast("Password reset not available in demo"); }
 function signInGoogle() { toast("Google sign-in not configured"); }
-function toggleAdmin() {}
+function toggleAdmin() { navigate('mapEditor'); }
 function toggleFacultyPanel() {}
 async function handleReportSubmit(e) {
   e.preventDefault();
