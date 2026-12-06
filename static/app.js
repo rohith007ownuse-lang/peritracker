@@ -304,7 +304,7 @@ function renderMap() {
       </div>
       <div class="muted small" style="margin-bottom:6px">PERI Institute of Technology campus map. Locations are editable by admins.</div>
       <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh;overflow:hidden">
-        <img src="/static/campus-map.png" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
+        <img src="/static/campus-map.jpg" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
         <svg id="map" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg>
         <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px">
           <button class="btn small" onclick="zoomIn()">+</button>
