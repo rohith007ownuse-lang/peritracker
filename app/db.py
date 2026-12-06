@@ -211,18 +211,29 @@ DEPARTMENTS = [
     ("Civil Engineering", "CIVIL"),
 ]
 
-# Placeholder layout on a 1000x640 canvas. Replace with the real college map later.
+# PERI Institute of Technology campus layout derived from the official campus map.
+# Coordinates are (x, y, w, h) on a 900x1200 canvas.
 LOCATIONS = [
-    ("Main Block", "building", "Main Block", 60, 60, 300, 140),
-    ("Robotics Laboratory", "lab", "Tech Block", 420, 60, 200, 110),
-    ("CSE Department", "building", "Tech Block", 650, 60, 280, 110),
-    ("ECE Department", "building", "ECE Block", 60, 250, 240, 130),
-    ("Electronics Laboratory", "lab", "ECE Block", 330, 250, 190, 130),
-    ("Mechanical Workshop", "lab", "Mech Block", 560, 250, 370, 130),
-    ("Civil Department", "building", "Civil Block", 60, 440, 260, 130),
-    ("Library", "facility", "Library", 350, 440, 220, 130),
-    ("Canteen", "facility", "Canteen", 600, 440, 160, 130),
-    ("Seminar Hall", "facility", "Admin Block", 790, 440, 140, 130),
+    ("Main Gate", "facility", "Main Gate", 340, 20, 220, 55),
+    ("Security Desk", "facility", "Main Gate", 340, 85, 220, 45),
+    ("Security Room", "building", "Main Gate", 60, 60, 170, 55),
+    ("Parking Shed", "facility", "Parking", 680, 60, 160, 55),
+    ("Parking Area", "facility", "Parking", 680, 125, 160, 110),
+    ("Cricket Ground", "facility", "Sports", 60, 180, 260, 130),
+    ("Admin Block", "building", "Admin Block", 60, 330, 260, 105),
+    ("Fountain 1", "facility", "Central Lawn", 420, 190, 120, 70),
+    ("Fountain 2", "facility", "Central Lawn", 420, 290, 120, 70),
+    ("Delta Block", "building", "Delta Block", 60, 460, 220, 85),
+    ("Canteen", "facility", "Canteen", 60, 565, 180, 75),
+    ("Library", "facility", "Library", 260, 565, 200, 75),
+    ("Beta Block", "building", "Beta Block", 640, 460, 220, 85),
+    ("Volleyball Court", "facility", "Sports", 640, 355, 220, 85),
+    ("Main Ground", "facility", "Sports", 480, 565, 380, 170),
+    ("Basketball Court", "facility", "Sports", 390, 760, 200, 85),
+    ("Zeta Block", "building", "Zeta Block", 390, 865, 220, 85),
+    ("Girls Hostel", "building", "Hostel", 60, 790, 220, 110),
+    ("Boys Hostel", "building", "Hostel", 640, 790, 220, 110),
+    ("School", "building", "School", 300, 970, 300, 95),
 ]
 
 # Weekly consultation windows (weekday 0=Monday, minutes from midnight, campus time).
@@ -364,6 +375,25 @@ def _seed_extras(c):
         )
 
 
+def _refresh_locations(c):
+    """Replace placeholder/sample locations with the current LOCATIONS list.
+
+    Locations are identified by name; if the stored set differs from LOCATIONS,
+    dependent reports are cleared (they referenced the old layout) and the
+    locations table is rebuilt. Users and other data are preserved.
+    """
+    db_names = {r[0] for r in c.execute("SELECT name FROM locations").fetchall()}
+    new_names = {loc[0] for loc in LOCATIONS}
+    if db_names == new_names:
+        return
+    c.execute("DELETE FROM reports")
+    c.execute("DELETE FROM locations")
+    c.executemany(
+        "INSERT INTO locations (name, kind, building, x, y, w, h) VALUES (?,?,?,?,?,?,?)",
+        LOCATIONS,
+    )
+
+
 def init_db():
     with conn() as c:
         c.executescript(SCHEMA)
@@ -387,4 +417,5 @@ def init_db():
                 ("Super Admin", "admin@campus.local", h, s, "super_admin",
                  0 if os.environ.get("SPIDER_ADMIN_PASSWORD") else 1),
             )
+        _refresh_locations(c)
         _seed_extras(c)

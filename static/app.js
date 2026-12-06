@@ -50,6 +50,7 @@ const state = {
   screen: "login", // login, splash, register, home, map, building, facultyDir, facultyProfile, report, rewards, leaderboard, profile
   reportFaculty: null,
   selectedLoc: null,
+  mapFilter: "all",
   admin: false,
   showGoogle: false,
 };
@@ -295,13 +296,13 @@ function renderMap() {
       <span style="font-size:1.2rem">🔍</span>
     </div>
     <main style="padding:8px">
-      <div style="display:flex;gap:8px;margin-bottom:8px;overflow-x:auto">
-        <div class="chip active" style="background:var(--accent);color:#fff;border-color:var(--accent)">All</div>
-        <div class="chip">Blocks</div>
-        <div class="chip">Facilities</div>
-        <div class="chip">Sports</div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;overflow-x:auto" id="mapChips">
+        <div class="chip active" data-cat="all" style="background:var(--accent);color:#fff;border-color:var(--accent)" onclick="setMapFilter('all')">All</div>
+        <div class="chip" data-cat="blocks" onclick="setMapFilter('blocks')">Blocks</div>
+        <div class="chip" data-cat="facilities" onclick="setMapFilter('facilities')">Facilities</div>
+        <div class="chip" data-cat="sports" onclick="setMapFilter('sports')">Sports</div>
       </div>
-      <div class="muted small" style="margin-bottom:6px">Sample campus layout (development data). Locations are editable by admins.</div>
+      <div class="muted small" style="margin-bottom:6px">PERI Institute of Technology campus map. Locations are editable by admins.</div>
       <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh">
         <svg id="map" style="width:100%;height:100%"></svg>
         <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px">
@@ -773,6 +774,12 @@ function loadHomeData() {
 }
 
 /* ── MAP SVG ──────────────────────────────────────────────────────────── */
+function locCategory(l) {
+  const name = (l.name || "").toLowerCase();
+  if (name.includes("ground") || name.includes("court") || name.includes("cricket")) return "sports";
+  if (l.kind === "building") return "blocks";
+  return "facilities";
+}
 async function renderMapSVG() {
   const map = $("#map");
   if (!map) return;
@@ -780,25 +787,28 @@ async function renderMapSVG() {
   let facs = [];
   try { locs = await api("/api/locations"); } catch (e) { locs = []; }
   try { facs = await api("/api/faculty"); } catch (e) { facs = []; }
+  const filter = state.mapFilter || "all";
+  const visibleLocs = filter === "all" ? locs : locs.filter(l => locCategory(l) === filter);
   const kindClass = (k) => (k === "lab" ? "lab" : k === "facility" ? "facility" : "building");
-  const buildingEls = locs.map(l => `
-    <g class="bld ${kindClass(l.kind)}" data-id="${l.id}" data-name="${l.name}">
+  const buildingEls = visibleLocs.map(l => `
+    <g class="bld ${kindClass(l.kind)}" data-id="${l.id}" data-name="${l.name}" data-cat="${locCategory(l)}">
       <rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="8" />
-      <text x="${l.x + l.w/2}" y="${l.y + l.h/2}" text-anchor="middle" dominant-baseline="middle" font-size="12">${l.name}</text>
+      <text x="${l.x + l.w/2}" y="${l.y + l.h/2}" text-anchor="middle" dominant-baseline="middle" font-size="11">${l.name}</text>
     </g>`).join("");
-  // faculty pins: place at center of their last_report location
+  // faculty pins: place at center of their last_report location (only if location visible)
   const locById = new Map(locs.map(l => [l.id, l]));
+  const visibleIds = new Set(visibleLocs.map(l => l.id));
   const pins = facs.map(f => {
     const lr = f.last_report || {};
     const loc = locById.get(lr.location_id);
-    if (!loc) return "";
+    if (!loc || !visibleIds.has(loc.id)) return "";
     const cx = loc.x + loc.w/2;
     const cy = loc.y + loc.h/2;
-    return `<g class="pin" data-faculty="${f.id}"><circle cx="${cx}" cy="${cy}" r="10" /><text x="${cx}" y="${cy+3}" class="pinc" text-anchor="middle">${f.id}</text></g>`;
+    return `<g class="pin" data-faculty="${f.id}"><circle cx="${cx}" cy="${cy}" r="9" /><text x="${cx}" y="${cy+3}" class="pinc" text-anchor="middle" font-size="9">${f.id}</text></g>`;
   }).join("");
   map.innerHTML = `
-    <svg width="100%" height="500" viewBox="0 0 1000 640" style="background:var(--bg);">
-      <rect x="20" y="20" width="960" height="600" fill="none" stroke="var(--line)" stroke-width="1"/>
+    <svg width="100%" height="500" viewBox="0 0 900 1200" style="background:var(--bg);">
+      <rect x="10" y="10" width="880" height="1180" fill="none" stroke="var(--line)" stroke-width="1" rx="12"/>
       ${buildingEls}
       ${pins}
     </svg>`;
@@ -994,6 +1004,18 @@ function tabLb(p) {
   const labels = { week: "This Week", month: "This Month", overall: "Overall" };
   document.querySelectorAll(".tab").forEach(t => { if (t.textContent.trim() === labels[p]) t.classList.add("active"); });
   loadLeaderboard(p);
+}
+function setMapFilter(cat) {
+  state.mapFilter = cat;
+  const chips = document.querySelectorAll("#mapChips .chip");
+  chips.forEach(c => {
+    if (c.getAttribute("data-cat") === cat) {
+      c.classList.add("active"); c.style.background = "var(--accent)"; c.style.color = "#fff"; c.style.borderColor = "var(--accent)";
+    } else {
+      c.classList.remove("active"); c.style.background = ""; c.style.color = ""; c.style.borderColor = "";
+    }
+  });
+  renderMapSVG();
 }
 function zoomIn() {}
 function zoomOut() {}
