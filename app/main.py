@@ -1421,6 +1421,26 @@ def mark_notification_read(nid: int, user=Depends(current_user)):
     return {"ok": True}
 
 
+@app.post("/api/me/notifications/read-all")
+def mark_all_notifications_read(user=Depends(current_user)):
+    with conn() as c:
+        c.execute("UPDATE notifications SET read = 1 WHERE user_id = ?", (user["id"],))
+    return {"ok": True}
+
+
+@app.post("/api/admin/notifications/broadcast")
+def broadcast_notification(title: str = Query(...), body: str | None = Query(default=None), kind: str = Query(default="info"), link: str | None = Query(default=None), admin=Depends(require_admin)):
+    with conn() as c:
+        users = c.execute("SELECT id FROM users").fetchall()
+        for u in users:
+            c.execute(
+                "INSERT INTO notifications (user_id, kind, title, body, link) VALUES (?,?,?,?,?)",
+                (u["id"], kind, title.strip(), (body or "").strip() or None, link),
+            )
+        _audit(c, admin, "broadcast", "notification", None, title.strip())
+    return {"ok": True, "recipients": len(users)}
+
+
 # ---------- assistant / eye-contact / last-sighting per building ----------
 
 class AssistantQ(BaseModel):

@@ -132,6 +132,7 @@ function renderScreen(screen) {
     case "mapEditor": renderMapEditor(); break;
     case "adminPanel": renderAdminPanel(); break;
     case "campusUpdates": renderCampusUpdates(); break;
+    case "notifications": renderNotifications(); break;
     default: renderLogin();
   }
 }
@@ -254,7 +255,7 @@ function renderHome() {
           <div style="color:var(--muted);font-size:.85rem">${dept} • ${year}</div>
         </div>
       </div>
-      <div style="position:relative;font-size:1.3rem">🔔<span style="position:absolute;top:-6px;right:-6px;background:var(--accent);color:#fff;font-size:.6rem;font-weight:700;border-radius:50%;width:16px;height:16px;display:flex;align-items:center;justify-content:center">3</span></div>
+      <button class="btn ghost small" onclick="navigate('notifications')" style="position:relative;font-size:1.3rem">🔔</button>
     </div>
     <main>
       <div id="homeBanner"></div>
@@ -381,6 +382,7 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('buildings')">Buildings</button>
         <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
         <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
+        <button class="btn small" onclick="switchAdminTab('broadcast')">Broadcast</button>
         <button class="btn small" onclick="navigate('mapEditor')">Locations (map)</button>
       </div>
       <div id="adminBody"><p class="muted">Loading…</p></div>
@@ -399,6 +401,7 @@ async function switchAdminTab(tab) {
   else if (tab === "buildings") await renderAdminBuildings(body);
   else if (tab === "users") await renderAdminUsers(body);
   else if (tab === "audit") await renderAdminAudit(body);
+  else if (tab === "broadcast") await renderAdminBroadcast(body);
 }
 
 async function renderAdminFaculty(body) {
@@ -761,6 +764,66 @@ async function deleteAdminBuilding(id) {
     await api("/api/admin/buildings/" + id, { method: "DELETE" });
     toast("Deleted");
     await renderAdminBuildings($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderNotifications() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Notifications</span></div>
+      <button class="btn ghost small" onclick="markAllNotifsRead()">Mark all read</button>
+    </div>
+    <main style="padding:12px"><div id="notifList"><p class="muted">Loading…</p></div></main>
+  `;
+  renderBottomNav("home");
+  await loadNotifications();
+}
+async function loadNotifications() {
+  try {
+    const data = await api("/api/me/notifications");
+    const list = $("#notifList");
+    list.innerHTML = (data || []).map(n => `
+      <div class="card" style="padding:10px;margin-bottom:6px;${n.read ? 'opacity:.6' : ''}">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b>${n.title}</b>
+          ${!n.read ? '<span style="background:var(--accent);color:#fff;font-size:.65rem;padding:1px 6px;border-radius:4px">new</span>' : ''}
+        </div>
+        <p class="muted small" style="margin:4px 0">${n.body || ''}</p>
+        <div class="muted small">${n.kind} · ${n.created_at}</div>
+        ${!n.read ? `<button class="btn ghost small" style="margin-top:4px" onclick="markNotifRead(${n.id})">Mark read</button>` : ''}
+      </div>
+    `).join("") || "<p class='muted'>No notifications.</p>";
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function markNotifRead(id) {
+  try { await api("/api/me/notifications/" + id + "/read", { method: "POST" }); await loadNotifications(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function markAllNotifsRead() {
+  try { await api("/api/me/notifications/read-all", { method: "POST" }); await loadNotifications(); toast("All marked read"); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminBroadcast(body) {
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Broadcast Notification</h3>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <input id="bcTitle" placeholder="Title" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <textarea id="bcBody" placeholder="Message" rows="3" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
+      <select id="bcKind" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
+        <option value="info">Info</option><option value="alert">Alert</option><option value="emergency">Emergency</option>
+      </select>
+      <button class="btn small" onclick="sendBroadcast()">Send to All Users</button>
+    </div>
+  `;
+}
+async function sendBroadcast() {
+  try {
+    const t = $("#bcTitle").value.trim();
+    const b = $("#bcBody").value.trim();
+    const k = $("#bcKind").value;
+    await api("/api/admin/notifications/broadcast?title=" + encodeURIComponent(t) + "&body=" + encodeURIComponent(b) + "&kind=" + k, { method: "POST" });
+    toast("Broadcast sent");
   } catch (e) { toast("Failed: " + e.message); }
 }
 
