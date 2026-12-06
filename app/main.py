@@ -7,9 +7,10 @@ live confidence + notification engine.
 """
 import os
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -604,6 +605,19 @@ def delete_location(location_id: int, user=Depends(require_ready)):
     return {"ok": True}
 
 
+class FacultyIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    department_id: int = Field(ge=1)
+    designation: str = Field(min_length=2, max_length=80)
+    specialization: str | None = Field(default=None, max_length=200)
+    visible: bool = True
+
+
+class DepartmentIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    short: str = Field(min_length=1, max_length=12)
+
+
 class FacultyAccountIn(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     password: str = Field(min_length=8, max_length=128)
@@ -625,6 +639,78 @@ def create_faculty_account(faculty_id: int, body: FacultyAccountIn, admin=Depend
             (fac["name"], email, h, s, fac["department_id"], fac["id"]),
         )
     return {"ok": True, "email": email}
+
+
+@app.post("/api/admin/faculty")
+def create_faculty(body: FacultyIn, user=Depends(require_ready)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM departments WHERE id = ?", (body.department_id,)).fetchone():
+            raise HTTPException(400, "Department not found")
+        cur = c.execute(
+            "INSERT INTO faculty (name, department_id, designation, specialization, visible) VALUES (?,?,?,?,?)",
+            (body.name.strip(), body.department_id, body.designation.strip(), (body.specialization or "").strip() or None, 1 if body.visible else 0),
+        )
+        row = c.execute("SELECT f.*, d.name AS department_name, d.short AS department_short FROM faculty f JOIN departments d ON d.id=f.department_id WHERE f.id=?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+@app.put("/api/admin/faculty/{faculty_id}")
+def update_faculty(faculty_id: int, body: FacultyIn, user=Depends(require_ready)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM faculty WHERE id = ?", (faculty_id,)).fetchone():
+            raise HTTPException(404, "Faculty not found")
+        if not c.execute("SELECT 1 FROM departments WHERE id = ?", (body.department_id,)).fetchone():
+            raise HTTPException(400, "Department not found")
+        c.execute(
+            "UPDATE faculty SET name=?, department_id=?, designation=?, specialization=?, visible=? WHERE id=?",
+            (body.name.strip(), body.department_id, body.designation.strip(), (body.specialization or "").strip() or None, 1 if body.visible else 0, faculty_id),
+        )
+        row = c.execute("SELECT f.*, d.name AS department_name, d.short AS department_short FROM faculty f JOIN departments d ON d.id=f.department_id WHERE f.id=?", (faculty_id,)).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/admin/faculty/{faculty_id}")
+def delete_faculty(faculty_id: int, user=Depends(require_ready)):
+    with conn() as c:
+        cur = c.execute("DELETE FROM faculty WHERE id = ?", (faculty_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Faculty not found")
+    return {"ok": True}
+
+
+@app.post("/api/admin/departments")
+def create_department(body: DepartmentIn, user=Depends(require_ready)):
+    with conn() as c:
+        try:
+            cur = c.execute("INSERT INTO departments (name, short) VALUES (?,?)", (body.name.strip(), body.short.strip().upper()))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Department already exists")
+        row = c.execute("SELECT id, name, short FROM departments WHERE id=?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+@app.put("/api/admin/departments/{dept_id}")
+def update_department(dept_id: int, body: DepartmentIn, user=Depends(require_ready)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM departments WHERE id = ?", (dept_id,)).fetchone():
+            raise HTTPException(404, "Department not found")
+        try:
+            c.execute("UPDATE departments SET name=?, short=? WHERE id=?", (body.name.strip(), body.short.strip().upper(), dept_id))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Department already exists")
+        row = c.execute("SELECT id, name, short FROM departments WHERE id=?", (dept_id,)).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/admin/departments/{dept_id}")
+def delete_department(dept_id: int, user=Depends(require_ready)):
+    with conn() as c:
+        if c.execute("SELECT 1 FROM faculty WHERE department_id=?", (dept_id,)).fetchone():
+            raise HTTPException(400, "Cannot delete department with faculty assigned")
+        cur = c.execute("DELETE FROM departments WHERE id=?", (dept_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Department not found")
+    return {"ok": True}
 
 
 @app.get("/api/admin/disputes")
@@ -971,13 +1057,15 @@ def reply_help_ticket(ht_id: int, body: ReplyIn, admin=Depends(require_admin)):
 class AnnouncementIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     body: str | None = Field(default=None, max_length=1000)
+    image_url: str | None = Field(default=None, max_length=500)
+    pinned: bool = False
     department_id: int | None = Field(default=None, ge=0)
 
 
 @app.get("/api/announcements")
 def list_announcements(limit: int = Query(default=30, le=100), department_id: int | None = None, user=Depends(current_user)):
     with conn() as c:
-        q = "SELECT a.id, a.title, a.body, a.department_id, a.created_at, d.name AS department, d.short AS department_short, u.name AS author FROM announcements a LEFT JOIN departments d ON d.id = a.department_id LEFT JOIN users u ON u.id = a.author_id WHERE 1=1"
+        q = "SELECT a.id, a.title, a.body, a.image_url, a.pinned, a.department_id, a.created_at, d.name AS department, d.short AS department_short, u.name AS author FROM announcements a LEFT JOIN departments d ON d.id = a.department_id LEFT JOIN users u ON u.id = a.author_id WHERE 1=1"
         args = []
         if department_id is not None:
             q += " AND (a.department_id IS NULL OR a.department_id = ?)"
@@ -989,18 +1077,31 @@ def list_announcements(limit: int = Query(default=30, le=100), department_id: in
 
 
 @app.post("/api/admin/announcements")
-def create_announcement(body: AnnouncementIn, admin=Depends(require_admin)):
+def create_announcement(body: AnnouncementIn, user=Depends(require_ready)):
     with conn() as c:
         cur = c.execute(
-            "INSERT INTO announcements (title, body, department_id, author_id) VALUES (?,?,?,?)",
-            (body.title.strip(), (body.body or "").strip() or None, body.department_id, admin["id"]),
+            "INSERT INTO announcements (title, body, image_url, pinned, department_id, author_id) VALUES (?,?,?,?,?,?)",
+            (body.title.strip(), (body.body or "").strip() or None, (body.image_url or "").strip() or None, 1 if body.pinned else 0, body.department_id, user["id"]),
         )
-        row = c.execute("SELECT a.id, a.title, a.body, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (cur.lastrowid,)).fetchone()
+        row = c.execute("SELECT a.id, a.title, a.body, a.image_url, a.pinned, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+@app.put("/api/admin/announcements/{aid}")
+def update_announcement(aid: int, body: AnnouncementIn, user=Depends(require_ready)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM announcements WHERE id = ?", (aid,)).fetchone():
+            raise HTTPException(404, "Announcement not found")
+        c.execute(
+            "UPDATE announcements SET title=?, body=?, image_url=?, pinned=?, department_id=? WHERE id=?",
+            (body.title.strip(), (body.body or "").strip() or None, (body.image_url or "").strip() or None, 1 if body.pinned else 0, body.department_id, aid),
+        )
+        row = c.execute("SELECT a.id, a.title, a.body, a.image_url, a.pinned, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (aid,)).fetchone()
     return dict(row)
 
 
 @app.delete("/api/admin/announcements/{aid}")
-def delete_announcement(aid: int, admin=Depends(require_admin)):
+def delete_announcement(aid: int, user=Depends(require_ready)):
     with conn() as c:
         cur = c.execute("DELETE FROM announcements WHERE id = ?", (aid,))
         if cur.rowcount == 0:
@@ -1094,6 +1195,29 @@ def assistant_view(user=Depends(current_user), kind: str = Query(default="last",
 
 
 # ---------- frontend ----------
+
+class UploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=120)
+    data: str = Field(min_length=1)  # base64-encoded file contents
+
+
+@app.post("/api/admin/upload")
+def upload_image(body: UploadIn, user=Depends(require_ready)):
+    import base64
+    ext = os.path.splitext(body.filename)[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+        raise HTTPException(400, "Unsupported image type")
+    os.makedirs(os.path.join(STATIC_DIR, "uploads"), exist_ok=True)
+    name = f"{secrets.token_hex(8)}{ext}"
+    path = os.path.join(STATIC_DIR, "uploads", name)
+    try:
+        raw = base64.b64decode(body.data, validate=True)
+    except Exception:
+        raise HTTPException(400, "Invalid base64 data")
+    with open(path, "wb") as f:
+        f.write(raw)
+    return {"url": f"/static/uploads/{name}"}
+
 
 @app.get("/")
 def index():

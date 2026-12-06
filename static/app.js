@@ -129,6 +129,7 @@ function renderScreen(screen) {
     case "profile": renderProfile(); break;
     case "announcements": renderAnnouncements(); break;
     case "mapEditor": renderMapEditor(); break;
+    case "adminPanel": renderAdminPanel(); break;
     default: renderLogin();
   }
 }
@@ -253,6 +254,7 @@ function renderHome() {
       <div style="position:relative;font-size:1.3rem">🔔<span style="position:absolute;top:-6px;right:-6px;background:var(--accent);color:#fff;font-size:.6rem;font-weight:700;border-radius:50%;width:16px;height:16px;display:flex;align-items:center;justify-content:center">3</span></div>
     </div>
     <main>
+      <div id="homeBanner"></div>
       <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
         <div style="font-size:32px">🕷️</div>
         <div>
@@ -358,6 +360,219 @@ function switchMapTab(el, tab) {
   el.classList.add("active");
   ["dept","fac","facil"].forEach(t => { const e = $("#mapTab-" + t); if (e) e.style.display = (t === tab) ? "" : "none"; });
 }
+let _adminTab = "faculty";
+async function renderAdminPanel() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Admin Panel</span></div></div>
+    <main style="padding:12px">
+      <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
+        <button class="btn small" onclick="switchAdminTab('faculty')">Faculty</button>
+        <button class="btn small" onclick="switchAdminTab('departments')">Departments</button>
+        <button class="btn small" onclick="switchAdminTab('announcements')">Announcements</button>
+        <button class="btn small" onclick="navigate('mapEditor')">Locations (map)</button>
+      </div>
+      <div id="adminBody"><p class="muted">Loading…</p></div>
+    </main>
+  `;
+  renderBottomNav("map");
+  await switchAdminTab(_adminTab);
+}
+async function switchAdminTab(tab) {
+  _adminTab = tab;
+  const body = $("#adminBody");
+  if (!body) return;
+  if (tab === "faculty") await renderAdminFaculty(body);
+  else if (tab === "departments") await renderAdminDepartments(body);
+  else if (tab === "announcements") await renderAdminAnnouncements(body);
+}
+
+async function renderAdminFaculty(body) {
+  let facs = [], depts = [];
+  try { facs = await api("/api/faculty"); } catch (e) { facs = []; }
+  try { depts = await api("/api/departments"); } catch (e) { depts = []; }
+  // fetch all faculty including hidden? use admin endpoint? none; use /api/faculty (visible only). For editing, ok.
+  const deptOpts = depts.map(d => `<option value="${d.id}">${d.name}</option>`).join("");
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Add Faculty</h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+      <input id="afName" placeholder="Name" style="flex:1;min-width:120px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <select id="afDept" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">${deptOpts}</select>
+      <input id="afDesig" placeholder="Designation" style="flex:1;min-width:120px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="afSpec" placeholder="Specialization" style="flex:1;min-width:120px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <button class="btn small" onclick="addAdminFaculty()">Add</button>
+    </div>
+    <h3 style="margin:0 0 8px">Faculty List</h3>
+    <div id="afList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#afList");
+  list.innerHTML = facs.map(f => `
+    <div class="card" style="padding:10px;margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <div style="flex:1"><b>${f.name}</b> <span class="muted small">${f.designation} · ${f.department}</span><br/><span class="muted small">${f.specialization || ''}</span></div>
+      <button class="btn ghost small" onclick="editAdminFaculty(${f.id})">Edit</button>
+      <button class="btn ghost small" style="color:#ef4444" onclick="deleteAdminFaculty(${f.id})">Delete</button>
+    </div>
+  `).join("") || "<p class='muted'>No faculty.</p>";
+}
+async function addAdminFaculty() {
+  try {
+    await api("/api/admin/faculty", { method: "POST", body: JSON.stringify({
+      name: $("#afName").value.trim(),
+      department_id: Number($("#afDept").value),
+      designation: $("#afDesig").value.trim() || "Professor",
+      specialization: $("#afSpec").value.trim() || null,
+    })});
+    toast("Faculty added");
+    await renderAdminFaculty($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function editAdminFaculty(id) {
+  const name = prompt("Name:"); if (name === null) return;
+  const desig = prompt("Designation:"); if (desig === null) return;
+  const spec = prompt("Specialization:");
+  try {
+    // need department_id; fetch current via /api/faculty/{id}
+    const f = await api("/api/faculty/" + id);
+    await api("/api/admin/faculty/" + id, { method: "PUT", body: JSON.stringify({
+      name: name.trim() || f.name,
+      department_id: f.department_id,
+      designation: (desig.trim() || f.designation),
+      specialization: spec === null ? f.specialization : (spec.trim() || null),
+    })});
+    toast("Updated");
+    await renderAdminFaculty($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function deleteAdminFaculty(id) {
+  if (!confirm("Delete this faculty?")) return;
+  try {
+    await api("/api/admin/faculty/" + id, { method: "DELETE" });
+    toast("Deleted");
+    await renderAdminFaculty($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminDepartments(body) {
+  let depts = [];
+  try { depts = await api("/api/departments"); } catch (e) { depts = []; }
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Add Department</h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+      <input id="adName" placeholder="Name" style="flex:1;min-width:160px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="adShort" placeholder="Short (e.g. CSE)" style="width:120px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <button class="btn small" onclick="addAdminDept()">Add</button>
+    </div>
+    <h3 style="margin:0 0 8px">Departments</h3>
+    <div id="adList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#adList");
+  list.innerHTML = depts.map(d => `
+    <div class="card" style="padding:10px;margin-bottom:6px;display:flex;align-items:center;gap:8px">
+      <div style="flex:1"><b>${d.name}</b> <span class="muted small">(${d.short})</span></div>
+      <button class="btn ghost small" onclick="editAdminDept(${d.id},'${d.name.replace(/'/g,"\\'")}','${d.short}')">Edit</button>
+      <button class="btn ghost small" style="color:#ef4444" onclick="deleteAdminDept(${d.id})">Delete</button>
+    </div>
+  `).join("") || "<p class='muted'>No departments.</p>";
+}
+async function addAdminDept() {
+  try {
+    await api("/api/admin/departments", { method: "POST", body: JSON.stringify({ name: $("#adName").value.trim(), short: $("#adShort").value.trim() }) });
+    toast("Department added");
+    await renderAdminDepartments($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function editAdminDept(id, name, short) {
+  const n = prompt("Name:", name); if (n === null) return;
+  const s = prompt("Short:", short); if (s === null) return;
+  try {
+    await api("/api/admin/departments/" + id, { method: "PUT", body: JSON.stringify({ name: n.trim() || name, short: s.trim() || short }) });
+    toast("Updated");
+    await renderAdminDepartments($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function deleteAdminDept(id) {
+  if (!confirm("Delete this department?")) return;
+  try {
+    await api("/api/admin/departments/" + id, { method: "DELETE" });
+    toast("Deleted");
+    await renderAdminDepartments($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminAnnouncements(body) {
+  let anns = [], depts = [];
+  try { anns = await api("/api/announcements"); } catch (e) { anns = []; }
+  try { depts = await api("/api/departments"); } catch (e) { depts = []; }
+  const deptOpts = `<option value="">All campus</option>` + depts.map(d => `<option value="${d.id}">${d.name}</option>`).join("");
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Post Announcement</h3>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
+      <input id="anTitle" placeholder="Title" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <textarea id="anBody" placeholder="Message" rows="3" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select id="anDept" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">${deptOpts}</select>
+        <input id="anImage" placeholder="Image URL (optional)" style="flex:1;min-width:160px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+        <button class="btn ghost small" onclick="uploadAnnImage()">Upload Image</button>
+        <label style="display:flex;align-items:center;gap:4px;color:var(--muted);font-size:.85rem"><input type="checkbox" id="anPinned" /> Pin to top</label>
+        <button class="btn small" onclick="postAdminAnnouncement()">Post</button>
+      </div>
+    </div>
+    <h3 style="margin:0 0 8px">Announcements</h3>
+    <div id="anList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#anList");
+  list.innerHTML = anns.map(a => `
+    <div class="card" style="padding:10px;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <b>${a.title}</b>${a.pinned ? ' <span style="color:var(--gold);font-size:.75rem">📌 pinned</span>' : ''}
+        <span style="flex:1"></span>
+        <button class="btn ghost small" onclick="deleteAdminAnnouncement(${a.id})">Delete</button>
+      </div>
+      ${a.image_url ? `<img src="${a.image_url}" style="max-width:100%;border-radius:6px;margin-top:6px" />` : ''}
+      <p class="muted small" style="margin:4px 0 0">${a.body || ''}</p>
+    </div>
+  `).join("") || "<p class='muted'>No announcements.</p>";
+}
+async function uploadAnnImage() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(",")[1];
+      try {
+        const d = await api("/api/admin/upload", { method: "POST", body: JSON.stringify({ filename: f.name, data: b64 }) });
+        if (d.url) { $("#anImage").value = d.url; toast("Image uploaded"); }
+        else toast("Upload failed");
+      } catch (e) { toast("Upload failed: " + e.message); }
+    };
+    reader.readAsDataURL(f);
+  };
+  inp.click();
+}
+async function postAdminAnnouncement() {
+  try {
+    await api("/api/admin/announcements", { method: "POST", body: JSON.stringify({
+      title: $("#anTitle").value.trim(),
+      body: $("#anBody").value.trim() || null,
+      image_url: $("#anImage").value.trim() || null,
+      pinned: $("#anPinned").checked,
+      department_id: $("#anDept").value ? Number($("#anDept").value) : null,
+    })});
+    toast("Posted");
+    await renderAdminAnnouncements($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function deleteAdminAnnouncement(id) {
+  if (!confirm("Delete this announcement?")) return;
+  try {
+    await api("/api/admin/announcements/" + id, { method: "DELETE" });
+    toast("Deleted");
+    await renderAdminAnnouncements($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+
 async function renderMapEditor() {
   const app = $("#app");
   app.innerHTML = `
@@ -792,6 +1007,7 @@ function renderProfile() {
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
       </section>
+      <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('adminPanel')"><span style="color:var(--accent)">🛠️</span><span style="flex:1">Admin Panel (edit everything)</span><span style="color:var(--muted)">›</span></div>
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('mapEditor')"><span style="color:var(--accent)">🗺️</span><span style="flex:1">Edit Campus Map (hotspots)</span><span style="color:var(--muted)">›</span></div>
       <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
@@ -859,7 +1075,7 @@ function renderUserbar() {
   }
   bar.innerHTML = `
     <span>${state.user.name}</span>
-    ${el("button", { class: "btn ghost small", onclick: () => navigate('mapEditor') }, "🗺️ Edit Map")}
+    ${el("button", { class: "btn ghost small", onclick: () => navigate('adminPanel') }, "🛠️ Admin")}
     ${state.user.role === "faculty" ? el("button", { class: "btn ghost small", onclick: toggleFacultyPanel }, "My profile") : ""}
     <button class="btn ghost small" onclick="doLogout()">Log out</button>
   `;
@@ -977,6 +1193,19 @@ function loadHomeData() {
       }
       updates.innerHTML = html;
     }
+    // pinned announcements banner
+    fetch("/api/announcements", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r=>r.json()).then(anns => {
+      const pinned = (anns||[]).filter(a=>a.pinned);
+      const hb = $("#homeBanner");
+      if (hb && pinned.length) {
+        hb.innerHTML = pinned.map(a => `
+          <div class="card" style="margin-bottom:8px;border:1px solid var(--gold);background:linear-gradient(135deg,var(--card),#1a1a0e)">
+            <div style="font-weight:700;color:var(--gold)">📌 ${a.title}</div>
+            ${a.image_url ? `<img src="${a.image_url}" style="max-width:100%;border-radius:6px;margin-top:6px" />` : ''}
+            <p style="margin:4px 0 0;color:var(--muted);font-size:.85rem">${a.body || ''}</p>
+          </div>`).join("");
+      }
+    }).catch(()=>{});
   });
 }
 

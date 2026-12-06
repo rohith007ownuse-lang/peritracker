@@ -194,6 +194,8 @@ CREATE TABLE IF NOT EXISTS announcements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     body TEXT,
+    image_url TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0,
     department_id INTEGER,
     author_id INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -335,6 +337,12 @@ def _migrate(c):
     ).fetchone()
     if admin and hash_password("admin123", admin["salt"])[0] == admin["password_hash"]:
         c.execute("UPDATE users SET must_change_password = 1 WHERE id = ?", (admin["id"],))
+
+    ann_cols = {r["name"] for r in c.execute("PRAGMA table_info(announcements)")}
+    if "image_url" not in ann_cols:
+        c.execute("ALTER TABLE announcements ADD COLUMN image_url TEXT")
+    if "pinned" not in ann_cols:
+        c.execute("ALTER TABLE announcements ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
 
     session_cols = {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}
     if "expires_at" not in session_cols:

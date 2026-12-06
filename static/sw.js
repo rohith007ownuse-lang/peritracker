@@ -1,4 +1,4 @@
-const CACHE_NAME = "spider-tracker-v4";
+const CACHE_NAME = "spider-tracker-v5";
 const PRECACHE_URLS = [
   "/static/style.css",
   "/static/app.js",
