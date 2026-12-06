@@ -40,6 +40,7 @@ const RGX = {
   UNCONFIRMED: "bg-bad",
 };
 /* ── STATE ────────────────────────────────────────────────────────────── */
+function isAdmin() { return !!(state.user && state.user.role === "admin"); }
 const state = {
   token: null,
   user: null,
@@ -363,6 +364,7 @@ function switchMapTab(el, tab) {
 }
 let _adminTab = "faculty";
 async function renderAdminPanel() {
+  if (!isAdmin()) { toast("Admin only"); navigate('profile'); return; }
   const app = $("#app");
   app.innerHTML = `
     <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Admin Panel</span></div></div>
@@ -575,6 +577,7 @@ async function deleteAdminAnnouncement(id) {
 }
 
 async function renderMapEditor() {
+  if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
   app.innerHTML = `
     <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Map Editor</span></div></div>
@@ -1008,8 +1011,10 @@ function renderProfile() {
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
       </section>
+      ${isAdmin() ? `
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('adminPanel')"><span style="color:var(--accent)">🛠️</span><span style="flex:1">Admin Panel (edit everything)</span><span style="color:var(--muted)">›</span></div>
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('mapEditor')"><span style="color:var(--accent)">🗺️</span><span style="flex:1">Edit Campus Map (hotspots)</span><span style="color:var(--muted)">›</span></div>
+      ` : ''}
       <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
     ${renderBottomNav("profile")}
@@ -1076,7 +1081,7 @@ function renderUserbar() {
   }
   bar.innerHTML = `
     <span>${state.user.name}</span>
-    ${el("button", { class: "btn ghost small", onclick: () => navigate('adminPanel') }, "🛠️ Admin")}
+    ${isAdmin() ? el("button", { class: "btn ghost small", onclick: () => navigate('adminPanel') }, "🛠️ Admin") : ''}
     ${state.user.role === "faculty" ? el("button", { class: "btn ghost small", onclick: toggleFacultyPanel }, "My profile") : ""}
     <button class="btn ghost small" onclick="doLogout()">Log out</button>
   `;

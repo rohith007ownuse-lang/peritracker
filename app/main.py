@@ -566,7 +566,7 @@ class LocationIn(BaseModel):
 
 
 @app.post("/api/admin/locations")
-def add_location(body: LocationIn, user=Depends(require_ready)):
+def add_location(body: LocationIn, user=Depends(require_admin)):
     with conn() as c:
         if body.x + body.w > 931 or body.y + body.h > 1186:
             raise HTTPException(400, "Location must fit inside the 931x1186 map canvas")
@@ -580,7 +580,7 @@ def add_location(body: LocationIn, user=Depends(require_ready)):
 
 
 @app.put("/api/admin/locations/{location_id}")
-def update_location(location_id: int, body: LocationIn, user=Depends(require_ready)):
+def update_location(location_id: int, body: LocationIn, user=Depends(require_admin)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM locations WHERE id = ?", (location_id,)).fetchone():
             raise HTTPException(404, "Location not found")
@@ -597,7 +597,7 @@ def update_location(location_id: int, body: LocationIn, user=Depends(require_rea
 
 
 @app.delete("/api/admin/locations/{location_id}")
-def delete_location(location_id: int, user=Depends(require_ready)):
+def delete_location(location_id: int, user=Depends(require_admin)):
     with conn() as c:
         cur = c.execute("DELETE FROM locations WHERE id = ?", (location_id,))
         if cur.rowcount == 0:
@@ -642,7 +642,7 @@ def create_faculty_account(faculty_id: int, body: FacultyAccountIn, admin=Depend
 
 
 @app.post("/api/admin/faculty")
-def create_faculty(body: FacultyIn, user=Depends(require_ready)):
+def create_faculty(body: FacultyIn, user=Depends(require_admin)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM departments WHERE id = ?", (body.department_id,)).fetchone():
             raise HTTPException(400, "Department not found")
@@ -655,7 +655,7 @@ def create_faculty(body: FacultyIn, user=Depends(require_ready)):
 
 
 @app.put("/api/admin/faculty/{faculty_id}")
-def update_faculty(faculty_id: int, body: FacultyIn, user=Depends(require_ready)):
+def update_faculty(faculty_id: int, body: FacultyIn, user=Depends(require_admin)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM faculty WHERE id = ?", (faculty_id,)).fetchone():
             raise HTTPException(404, "Faculty not found")
@@ -670,7 +670,7 @@ def update_faculty(faculty_id: int, body: FacultyIn, user=Depends(require_ready)
 
 
 @app.delete("/api/admin/faculty/{faculty_id}")
-def delete_faculty(faculty_id: int, user=Depends(require_ready)):
+def delete_faculty(faculty_id: int, user=Depends(require_admin)):
     with conn() as c:
         cur = c.execute("DELETE FROM faculty WHERE id = ?", (faculty_id,))
         if cur.rowcount == 0:
@@ -679,7 +679,7 @@ def delete_faculty(faculty_id: int, user=Depends(require_ready)):
 
 
 @app.post("/api/admin/departments")
-def create_department(body: DepartmentIn, user=Depends(require_ready)):
+def create_department(body: DepartmentIn, user=Depends(require_admin)):
     with conn() as c:
         try:
             cur = c.execute("INSERT INTO departments (name, short) VALUES (?,?)", (body.name.strip(), body.short.strip().upper()))
@@ -690,7 +690,7 @@ def create_department(body: DepartmentIn, user=Depends(require_ready)):
 
 
 @app.put("/api/admin/departments/{dept_id}")
-def update_department(dept_id: int, body: DepartmentIn, user=Depends(require_ready)):
+def update_department(dept_id: int, body: DepartmentIn, user=Depends(require_admin)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM departments WHERE id = ?", (dept_id,)).fetchone():
             raise HTTPException(404, "Department not found")
@@ -703,7 +703,7 @@ def update_department(dept_id: int, body: DepartmentIn, user=Depends(require_rea
 
 
 @app.delete("/api/admin/departments/{dept_id}")
-def delete_department(dept_id: int, user=Depends(require_ready)):
+def delete_department(dept_id: int, user=Depends(require_admin)):
     with conn() as c:
         if c.execute("SELECT 1 FROM faculty WHERE department_id=?", (dept_id,)).fetchone():
             raise HTTPException(400, "Cannot delete department with faculty assigned")
@@ -1077,7 +1077,7 @@ def list_announcements(limit: int = Query(default=30, le=100), department_id: in
 
 
 @app.post("/api/admin/announcements")
-def create_announcement(body: AnnouncementIn, user=Depends(require_ready)):
+def create_announcement(body: AnnouncementIn, user=Depends(require_admin)):
     with conn() as c:
         cur = c.execute(
             "INSERT INTO announcements (title, body, image_url, pinned, department_id, author_id) VALUES (?,?,?,?,?,?)",
@@ -1088,7 +1088,7 @@ def create_announcement(body: AnnouncementIn, user=Depends(require_ready)):
 
 
 @app.put("/api/admin/announcements/{aid}")
-def update_announcement(aid: int, body: AnnouncementIn, user=Depends(require_ready)):
+def update_announcement(aid: int, body: AnnouncementIn, user=Depends(require_admin)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM announcements WHERE id = ?", (aid,)).fetchone():
             raise HTTPException(404, "Announcement not found")
@@ -1101,7 +1101,7 @@ def update_announcement(aid: int, body: AnnouncementIn, user=Depends(require_rea
 
 
 @app.delete("/api/admin/announcements/{aid}")
-def delete_announcement(aid: int, user=Depends(require_ready)):
+def delete_announcement(aid: int, user=Depends(require_admin)):
     with conn() as c:
         cur = c.execute("DELETE FROM announcements WHERE id = ?", (aid,))
         if cur.rowcount == 0:
@@ -1202,7 +1202,7 @@ class UploadIn(BaseModel):
 
 
 @app.post("/api/admin/upload")
-def upload_image(body: UploadIn, user=Depends(require_ready)):
+def upload_image(body: UploadIn, user=Depends(require_admin)):
     import base64
     ext = os.path.splitext(body.filename)[1].lower()
     if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
