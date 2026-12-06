@@ -1,0 +1,379 @@
+"""SQLite layer and seed data for Spider Tracker (Phase 1)."""
+import hashlib
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+
+DB_PATH = os.environ.get("SPIDER_DB", os.path.join(os.path.dirname(__file__), "..", "spider.db"))
+
+# Hours a login token remains valid (env: SPIDER_SESSION_HOURS).
+SESSION_HOURS = int(os.environ.get("SPIDER_SESSION_HOURS", "24"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'student',   -- student | faculty | dept_admin | super_admin
+    department_id INTEGER,
+    faculty_id INTEGER,                     -- set for role 'faculty'
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at TEXT NOT NULL,               -- UTC ISO
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS departments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    short TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'building',  -- building | lab | facility
+    building TEXT,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS faculty (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    department_id INTEGER NOT NULL,
+    designation TEXT NOT NULL,
+    specialization TEXT,
+    visible INTEGER NOT NULL DEFAULT 1,      -- voluntary participation / opt-out
+    FOREIGN KEY (department_id) REFERENCES departments(id)
+);
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    faculty_id INTEGER NOT NULL,
+    location_id INTEGER NOT NULL,
+    observed_at TEXT NOT NULL,               -- UTC ISO
+    submitted_at TEXT NOT NULL,              -- UTC ISO
+    note TEXT,
+    flagged INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id),
+    FOREIGN KEY (location_id) REFERENCES locations(id)
+);
+CREATE INDEX IF NOT EXISTS idx_reports_faculty ON reports(faculty_id, observed_at);
+CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id, submitted_at);
+CREATE TABLE IF NOT EXISTS disputes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    faculty_id INTEGER NOT NULL,
+    report_id INTEGER,                       -- null = general correction request
+    user_id INTEGER NOT NULL,                -- faculty account that raised it
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',     -- open | resolved | rejected
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at TEXT,
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id),
+    FOREIGN KEY (report_id) REFERENCES reports(id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_disputes_status ON disputes(status, created_at);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS points (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- report | verify | lost | help | connect
+    points INTEGER NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_points_user ON points(user_id, created_at);
+CREATE TABLE IF NOT EXISTS availability (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    faculty_id INTEGER NOT NULL,
+    weekday INTEGER NOT NULL,                -- 0=Monday .. 6=Sunday (campus time)
+    start_min INTEGER NOT NULL,              -- minutes from midnight
+    end_min INTEGER NOT NULL,
+    room TEXT,
+    UNIQUE (faculty_id, weekday, start_min),
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id)
+);
+CREATE TABLE IF NOT EXISTS watchlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- faculty | department
+    target_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, kind, target_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- sighting | connect | system
+    title TEXT NOT NULL,
+    body TEXT,
+    link TEXT,
+    read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at);
+CREATE TABLE IF NOT EXISTS connect_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    faculty_id INTEGER NOT NULL,
+    topic TEXT NOT NULL,
+    message TEXT,
+    preferred_at TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | accepted | declined | done
+    reply TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT,
+    FOREIGN KEY (student_id) REFERENCES users(id),
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id)
+);
+CREATE INDEX IF NOT EXISTS idx_connect_faculty ON connect_requests(faculty_id, status);
+CREATE TABLE IF NOT EXISTS lost_found (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- lost | found
+    title TEXT NOT NULL,
+    description TEXT,
+    location_id INTEGER,
+    contact TEXT,
+    status TEXT NOT NULL DEFAULT 'open',     -- open | resolved
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (location_id) REFERENCES locations(id)
+);
+CREATE INDEX IF NOT EXISTS idx_lost_status ON lost_found(status, created_at);
+CREATE TABLE IF NOT EXISTS help_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT,
+    status TEXT NOT NULL DEFAULT 'open',     -- open | answered | closed
+    reply TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS timetable (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    department_id INTEGER NOT NULL,
+    semester INTEGER NOT NULL,
+    weekday INTEGER NOT NULL,                -- 0=Monday .. 4=Friday
+    start_min INTEGER NOT NULL,
+    end_min INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    faculty_id INTEGER,
+    room TEXT,
+    FOREIGN KEY (department_id) REFERENCES departments(id),
+    FOREIGN KEY (faculty_id) REFERENCES faculty(id)
+);
+CREATE INDEX IF NOT EXISTS idx_timetable_lookup ON timetable(department_id, semester, weekday);
+CREATE TABLE IF NOT EXISTS department_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    a_id INTEGER NOT NULL,
+    b_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    weight INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (a_id) REFERENCES departments(id),
+    FOREIGN KEY (b_id) REFERENCES departments(id)
+);
+"""
+
+DEPARTMENTS = [
+    ("Robotics and Artificial Intelligence", "RAI"),
+    ("Computer Science", "CSE"),
+    ("Electronics and Communication", "ECE"),
+    ("Mechanical Engineering", "MECH"),
+    ("Civil Engineering", "CIVIL"),
+]
+
+# Placeholder layout on a 1000x640 canvas. Replace with the real college map later.
+LOCATIONS = [
+    ("Main Block", "building", "Main Block", 60, 60, 300, 140),
+    ("Robotics Laboratory", "lab", "Tech Block", 420, 60, 200, 110),
+    ("CSE Department", "building", "Tech Block", 650, 60, 280, 110),
+    ("ECE Department", "building", "ECE Block", 60, 250, 240, 130),
+    ("Electronics Laboratory", "lab", "ECE Block", 330, 250, 190, 130),
+    ("Mechanical Workshop", "lab", "Mech Block", 560, 250, 370, 130),
+    ("Civil Department", "building", "Civil Block", 60, 440, 260, 130),
+    ("Library", "facility", "Library", 350, 440, 220, 130),
+    ("Canteen", "facility", "Canteen", 600, 440, 160, 130),
+    ("Seminar Hall", "facility", "Admin Block", 790, 440, 140, 130),
+]
+
+# Weekly consultation windows (weekday 0=Monday, minutes from midnight, campus time).
+AVAILABILITY = [
+    (1, 0, 600, 660, "RAI-201"), (1, 2, 840, 930, "RAI-201"), (1, 4, 660, 720, "Robotics Lab"),
+    (2, 0, 840, 930, "RAI-204"), (2, 1, 600, 660, "RAI-204"), (2, 3, 900, 960, "RAI-204"),
+    (3, 1, 780, 840, "RAI-108"), (3, 2, 600, 660, "Robotics Lab"),
+    (4, 0, 540, 600, "CSE-301"), (4, 2, 780, 840, "CSE-301"), (4, 4, 840, 900, "CSE-301"),
+    (5, 1, 840, 900, "CSE-212"), (5, 3, 600, 660, "CSE-212"),
+    (6, 0, 720, 780, "CSE-305"), (6, 2, 960, 1020, "CSE-305"), (6, 4, 600, 660, "Networks Lab"),
+    (7, 1, 600, 660, "ECE-201"), (7, 3, 840, 930, "ECE-201"),
+    (8, 0, 900, 960, "ECE-115"), (8, 2, 660, 720, "ECE-115"),
+    (9, 1, 720, 780, "MECH-104"), (9, 3, 600, 660, "MECH-104"),
+    (10, 0, 660, 720, "MECH-207"), (10, 2, 840, 900, "CAD Lab"), (10, 4, 720, 780, "MECH-207"),
+    (11, 1, 900, 960, "CIVIL-102"), (11, 3, 720, 780, "CIVIL-102"),
+    (12, 0, 780, 840, "CIVIL-110"), (12, 4, 600, 660, "CIVIL-110"),
+]
+
+# (department, semester) -> subjects taught that week.
+TIMETABLE_PLAN = {
+    (1, 3): ["Linear Algebra", "Data Structures", "Digital Logic", "Robotics Lab", "Python for AI"],
+    (1, 5): ["Computer Vision", "Control Systems", "Embedded AI", "SLAM Lab", "Technical Writing"],
+    (2, 3): ["Data Structures", "DBMS", "Computer Networks", "Java Lab", "Discrete Maths"],
+    (2, 5): ["Operating Systems", "Web Technologies", "Compiler Design", "Networks Lab", "Software Engineering"],
+    (3, 3): ["Signals & Systems", "Analog Circuits", "Digital Design", "Circuits Lab", "Maths III"],
+    (3, 5): ["VLSI Design", "Digital Signal Processing", "Communication Systems", "VLSI Lab", "Microcontrollers"],
+    (4, 3): ["Thermodynamics", "Strength of Materials", "Fluid Mechanics", "CAD Lab", "Engineering Maths"],
+    (4, 5): ["Heat Transfer", "Machine Design", "CAD/CAM", "Thermal Lab", "Industrial Engineering"],
+    (5, 3): ["Surveying", "Building Materials", "Fluid Mechanics", "Survey Field Lab", "Engineering Maths"],
+    (5, 5): ["Structural Analysis", "Concrete Technology", "Geotechnical Engineering", "Structures Lab", "Transportation"],
+}
+
+# Class start times in minutes from midnight and their length.
+CLASS_SLOTS = [(540, 60), (600, 60), (690, 75), (810, 60), (870, 60)]
+CLASS_ROOMS = {1: "RAI-LH1", 2: "CSE-LH2", 3: "ECE-LH1", 4: "MECH-LH3", 5: "CIVIL-LH1"}
+
+# Interdisciplinary links shown in the Department Network view.
+DEPARTMENT_LINKS = [
+    (1, 2, "AI & Vision", 4),
+    (1, 3, "Embedded Robotics", 3),
+    (2, 3, "Embedded Systems", 3),
+    (4, 1, "Mechatronics", 3),
+    (4, 5, "Infrastructure", 2),
+    (2, 5, "Smart Cities", 2),
+    (3, 4, "Instrumentation", 2),
+]
+
+FACULTY = [
+    ("Dr. Kumar", 1, "Professor", "Robotics, Control Systems"),
+    ("Dr. Meena Iyer", 1, "Associate Professor", "Machine Learning, Computer Vision"),
+    ("Prof. Arun Raj", 1, "Assistant Professor", "Embedded AI, IoT"),
+    ("Dr. Lakshmi Narayanan", 2, "Professor", "Databases, Data Mining"),
+    ("Prof. Divya S", 2, "Assistant Professor", "Web Technologies, Java"),
+    ("Dr. Ramesh Babu", 2, "Associate Professor", "Operating Systems, Networks"),
+    ("Dr. Priya Chandran", 3, "Professor", "VLSI Design"),
+    ("Prof. Suresh K", 3, "Assistant Professor", "Signal Processing"),
+    ("Dr. Anand Vel", 4, "Professor", "Thermal Engineering"),
+    ("Prof. Karthik M", 4, "Assistant Professor", "CAD/CAM"),
+    ("Dr. Fathima Begum", 5, "Associate Professor", "Structural Engineering"),
+    ("Prof. Gopal R", 5, "Assistant Professor", "Surveying"),
+]
+
+
+def hash_password(password: str, salt: str | None = None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000)
+    return digest.hex(), salt
+
+
+@contextmanager
+def conn():
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield c
+        c.commit()
+    finally:
+        c.close()
+
+
+def _migrate(c):
+    """Bring a database created by an earlier version up to the current schema."""
+    user_cols = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
+    if "faculty_id" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN faculty_id INTEGER")
+    if "must_change_password" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    if "department_id" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN department_id INTEGER")
+    if "year" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN year TEXT")
+    if "register_number" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN register_number TEXT")
+
+    # Accounts still using the seeded demo password must replace it before use.
+    admin = c.execute(
+        "SELECT id, salt, password_hash FROM users WHERE email = 'admin@campus.local'"
+    ).fetchone()
+    if admin and hash_password("admin123", admin["salt"])[0] == admin["password_hash"]:
+        c.execute("UPDATE users SET must_change_password = 1 WHERE id = ?", (admin["id"],))
+
+    session_cols = {r["name"] for r in c.execute("PRAGMA table_info(sessions)")}
+    if "expires_at" not in session_cols:
+        # Tokens issued before this change get the standard lifetime from their creation time.
+        c.execute("ALTER TABLE sessions ADD COLUMN expires_at TEXT")
+        c.execute(
+            f"UPDATE sessions SET expires_at = datetime(created_at, '+{SESSION_HOURS} hours')"
+        )
+
+
+def _seed_extras(c):
+    """Seed availability, timetable and department links once."""
+    if c.execute("SELECT COUNT(*) FROM availability").fetchone()[0] == 0:
+        c.executemany(
+            "INSERT INTO availability (faculty_id, weekday, start_min, end_min, room) VALUES (?,?,?,?,?)",
+            AVAILABILITY,
+        )
+    if c.execute("SELECT COUNT(*) FROM timetable").fetchone()[0] == 0:
+        for (dept_id, semester), subjects in TIMETABLE_PLAN.items():
+            staff = [r[0] for r in c.execute(
+                "SELECT id FROM faculty WHERE department_id = ? ORDER BY id", (dept_id,)
+            )]
+            for weekday in range(5):
+                for i, (start, length) in enumerate(CLASS_SLOTS):
+                    subject = subjects[(i + weekday) % len(subjects)]
+                    c.execute(
+                        """INSERT INTO timetable
+                           (department_id, semester, weekday, start_min, end_min, subject, faculty_id, room)
+                           VALUES (?,?,?,?,?,?,?,?)""",
+                        (dept_id, semester, weekday, start, start + length, subject,
+                         staff[(i + weekday) % len(staff)] if staff else None,
+                         CLASS_ROOMS.get(dept_id, "LH-1")),
+                    )
+    if c.execute("SELECT COUNT(*) FROM department_links").fetchone()[0] == 0:
+        c.executemany(
+            "INSERT INTO department_links (a_id, b_id, label, weight) VALUES (?,?,?,?)",
+            DEPARTMENT_LINKS,
+        )
+
+
+def init_db():
+    with conn() as c:
+        c.executescript(SCHEMA)
+        _migrate(c)
+        if c.execute("SELECT COUNT(*) FROM departments").fetchone()[0] == 0:
+            c.executemany("INSERT INTO departments (name, short) VALUES (?, ?)", DEPARTMENTS)
+            c.executemany(
+                "INSERT INTO locations (name, kind, building, x, y, w, h) VALUES (?,?,?,?,?,?,?)",
+                LOCATIONS,
+            )
+            c.executemany(
+                "INSERT INTO faculty (name, department_id, designation, specialization) VALUES (?,?,?,?)",
+                FACULTY,
+            )
+            admin_pw = os.environ.get("SPIDER_ADMIN_PASSWORD", "SpiderAdmin@2026!")
+            h, s = hash_password(admin_pw)
+            # The seeded password must be replaced on first login unless explicitly provided.
+            c.execute(
+                """INSERT INTO users (name, email, password_hash, salt, role, must_change_password)
+                   VALUES (?,?,?,?,?,?)""",
+                ("Super Admin", "admin@campus.local", h, s, "super_admin",
+                 0 if os.environ.get("SPIDER_ADMIN_PASSWORD") else 1),
+            )
+        _seed_extras(c)

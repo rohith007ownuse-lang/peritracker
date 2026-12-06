@@ -1,0 +1,995 @@
+"use strict";
+
+/* ── THEME ────────────────────────────────────────────────────────────── */
+document.documentElement.style.setProperty(
+  "--bg",
+  getComputedStyle(document.documentElement).getPropertyValue("--bg") || "#080808"
+);
+document.documentElement.style.setProperty(
+  "--card",
+  getComputedStyle(document.documentElement).getPropertyValue("--card") || "#151515"
+);
+document.documentElement.style.setProperty(
+  "--accent",
+  getComputedStyle(document.documentElement).getPropertyValue("--accent") || "#E10613"
+);
+document.documentElement.style.setProperty(
+  "--accent2",
+  getComputedStyle(document.documentElement).getPropertyValue("--accent2") || "#FF2E3A"
+);
+document.documentElement.style.setProperty(
+  "--ok",
+  getComputedStyle(document.documentElement).getPropertyValue("--ok") || "#22C55E"
+);
+document.documentElement.style.setProperty(
+  "--warn",
+  getComputedStyle(document.documentElement).getPropertyValue("--warn") || "#F59E0B"
+);
+document.documentElement.style.setProperty(
+  "--gold",
+  getComputedStyle(document.documentElement).getPropertyValue("--gold") || "#F5B301"
+);
+document.documentElement.style.setProperty(
+  "--radius",
+  getComputedStyle(document.documentElement).getPropertyValue("--radius") || "16px"
+);
+
+const RGX = {
+  HIGH: "bg-ok",
+  MEDIUM: "bg-warn",
+  UNCONFIRMED: "bg-bad",
+};
+/* ── STATE ────────────────────────────────────────────────────────────── */
+const state = {
+  token: null,
+  user: null,
+  // Spider Credits & Tokens
+  credits: 0,
+  tokens: 0,
+  // Per-screen
+  screen: "login", // login, splash, register, home, map, building, facultyDir, facultyProfile, report, rewards, leaderboard, profile
+  reportFaculty: null,
+  selectedLoc: null,
+  admin: false,
+  showGoogle: false,
+};
+
+/* ── HELPERS ──────────────────────────────────────────────────────────── */
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") Object.assign(e.style, v);
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) e.append(k);
+  return e;
+}
+function $(id) { return document.getElementById(String(id).replace(/^#/, "")); }
+function toast(msg) {
+  const t = $("#toast");
+  if (!t) {
+    const toastUI = el("div", { id: "toast", class: "toast" }, msg);
+    document.body.append(toastUI);
+    setTimeout(() => toastUI.remove(), 2600);
+    return;
+  }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), 2600);
+}
+function renderCredits() {
+  const cb = $("#creditsBalance");
+  const tb = $("#tokensBalance");
+  if (cb) cb.textContent = state.credits;
+  if (tb) tb.textContent = state.tokens;
+}
+async function loadPoints() {
+  if (!state.token) return;
+  try {
+    const data = await api("/api/me/points");
+    state.credits = data.points || 0;
+    state.tokens = data.tokens != null ? data.tokens : Math.floor(state.credits / 20);
+    renderCredits();
+    state._pointsData = data;
+  } catch (e) {
+    // keep existing
+  }
+}
+
+/* ── BOTTOM NAVIGATION ──────────────────────────────────────────────── */
+function renderBottomNav(active) {
+  const nav = $("#bottomNav");
+  if (!nav) return "";
+  const hide = active === "login" || active === "register" || active === "splash";
+  nav.style.display = hide ? "none" : "";
+  const children = Array.from(nav.children);
+  children.forEach(c => c.classList.remove("active"));
+  const idx = { home: 0, map: 1, report: 2, rewards: 3, profile: 4 }[active];
+  if (typeof idx === "number" && children[idx]) children[idx].classList.add("active");
+  return "";
+}
+
+/* ── SCREEN ROUTING ──────────────────────────────────────────────────── */
+function renderScreen(screen) {
+  switch (screen) {
+    case "splash": showSplash(); break;
+    case "login": renderLogin(); break;
+    case "register": renderRegister(); break;
+    case "home": renderHome(); break;
+    case "map": renderMap(); break;
+    case "building": renderBuilding(state.building || { name: "Building", desc: "" }); break;
+    case "facultyDir": renderFacultyDir(); break;
+    case "facultyProfile": renderFacultyProfile(state.faculty || {}); break;
+    case "report": renderReport(); break;
+    case "rewards": renderRewards(); break;
+    case "leaderboard": renderLeaderboard(); break;
+    case "profile": renderProfile(); break;
+    default: renderLogin();
+  }
+}
+function navigate(screen) {
+  state.screen = screen;
+  renderScreen(screen);
+  renderBottomNav(screen);
+}
+
+/* ── SCREEN TEMPLATES ───────────────────────────────────────────────── */
+// Screen 1: Splash
+function showSplash() {
+  $("app").innerHTML = `
+    <div class="splash" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px">
+      <div style="margin-bottom:12px"><span style="font-size:36px">🕷️</span></div>
+      <h1 style="font-family:serif;font-size:2.4rem;margin:0">SPIDER</h1>
+      <h1 style="font-family:serif;font-size:2.4rem;margin:0;color:var(--accent)">TRACKER</h1>
+      <p style="color:var(--muted);margin:8px 0 24px">Student-Powered Campus Navigation</p>
+      <div style="width:100%;max-width:320px;height:180px;background:linear-gradient(180deg,#1a1a1a,#0b0b10);border:1px solid var(--line);border-radius:var(--radius);display:flex;align-items:flex-end;justify-content:center;padding:12px;margin-bottom:24px;position:relative;overflow:hidden">
+        <div style="position:absolute;top:10px;left:10px;right:10px;height:60%;background:radial-gradient(circle at 50% 0%, rgba(225,6,19,0.25), transparent 70%)"></div>
+        <div style="text-align:center;color:var(--muted);font-size:.85rem">PERI INSTITUTE OF TECHNOLOGY</div>
+      </div>
+      <div style="color:var(--muted);font-size:.8rem">v1.0</div>
+    </div>
+  `;
+  renderBottomNav("splash");
+  setTimeout(() => {
+    if (!state.user) showLogin();
+  }, 1800);
+}
+// Screen 2: Login
+function showLogin() {
+  renderScreen("login");
+  renderBottomNav("login");
+}
+function renderLogin() {
+  $("app").innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span></div></div>
+    <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
+      <section class="panel" id="authPanel" style="width:100%;max-width:420px">
+        <div style="text-align:center;margin-bottom:16px">
+          <div style="font-size:28px;margin-bottom:6px">🕷️</div>
+          <h2 style="margin:0">SPIDER TRACKER</h2>
+        </div>
+        <h2 style="margin:0 0 4px">Welcome Back!</h2>
+        <p class="muted small" style="margin:0 0 16px">Sign in to continue</p>
+        <form id="authForm">
+          <div style="position:relative;margin-bottom:10px">
+            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">👤</span>
+            <input id="aEmail" placeholder="Register Number / Email" autocomplete="username" required style="padding-left:36px" />
+          </div>
+          <div style="position:relative;margin-bottom:10px">
+            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🔒</span>
+            <input id="aPass" type="password" placeholder="Password" autocomplete="current-password" required style="padding-left:36px" />
+            <span style="position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)">👁</span>
+          </div>
+          <button type="submit" class="btn" style="width:100%">Login →</button>
+          <p class="muted small" style="margin:12px 0;text-align:center"><a href="#" onclick="showForgot()">Forgot Password?</a></p>
+          <div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;height:1px;background:var(--line)"></div><span class="muted small">or</span><div style="flex:1;height:1px;background:var(--line)"></div></div>
+          <button type="button" class="btn join" style="width:100%" onclick="signInGoogle()"><span style="margin-right:8px">G</span>Continue with Google</button>
+        </form>
+        <p class="muted small" style="margin-top:12px;text-align:center" id="authErr"></p>
+      </section>
+    </main>
+    ${renderBottomNav("login")}
+  `;
+  document.getElementById("authForm").addEventListener("submit", handleLogin);
+  $("#aEmail").focus();
+}
+// Screen 3: Create Account
+function showRegister() {
+  renderScreen("register");
+  renderBottomNav("register");
+}
+function renderRegister() {
+  $("app").innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span></div></div>
+    <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
+      <section class="panel" id="authPanel" style="width:100%;max-width:420px">
+        <div style="text-align:center;margin-bottom:16px">
+          <div style="font-size:28px;margin-bottom:6px">🕷️</div>
+          <h2 style="margin:0">SPIDER TRACKER</h2>
+        </div>
+        <h2 style="margin:0 0 4px">Create Account</h2>
+        <p class="muted small" style="margin:0 0 16px">Join the Spider Tracker community</p>
+        <form id="authForm">
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">👤</span><input id="aName" placeholder="Full Name" required style="padding-left:36px" /></div>
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🪪</span><input id="aRegNo" placeholder="Register Number" required style="padding-left:36px" /></div>
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🏢</span><select id="aDept" required style="padding-left:36px"><option value="">Select Department</option><option value="robotics-ai">Robotics and Artificial Intelligence</option><option value="cse">Computer Science and Engineering</option><option value="ece">Electronics and Communication Engineering</option><option value="eee">Electrical and Electronics Engineering</option><option value="mech">Mechanical Engineering</option><option value="civil">Civil Engineering</option><option value="other">Other</option></select></div>
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">📅</span><select id="aYear" required style="padding-left:36px"><option value="">Academic Year</option><option value="Year I">Year I</option><option value="Year II">Year II</option><option value="Year III">Year III</option><option value="Year IV">Year IV</option></select></div>
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">✉️</span><input id="aEmail" placeholder="College Email Address" required style="padding-left:36px" /></div>
+          <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🔒</span><input id="aPass" type="password" placeholder="Password" required style="padding-left:36px" /><span style="position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)">👁</span></div>
+          <button type="submit" class="btn" style="width:100%">Register</button>
+          <p class="muted small" style="margin-top:12px;text-align:center">Already have an account? <a href="#" onclick="showLogin()">Log in</a></p>
+        </form>
+        <p class="muted small" style="margin-top:8px;text-align:center" id="authErr"></p>
+      </section>
+    </main>
+    ${renderBottomNav("register")}
+  `;
+  document.getElementById("authForm").addEventListener("submit", handleRegister);
+}
+// Screen 4: Home Dashboard
+function showHome() {
+  renderScreen("home");
+  renderBottomNav("home");
+}
+function renderHome() {
+  const u = state.user || {};
+  const name = u.name || "Student";
+  const dept = u.department || (u.department_id ? "Department " + u.department_id : "—");
+  const year = u.year || "—";
+  $("app").innerHTML = `
+    <div class="top">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div style="width:40px;height:40px;border-radius:50%;background:var(--card2);overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="avatar"/></div>
+        <div>
+          <div style="font-weight:700">Hello, ${name}!</div>
+          <div style="color:var(--muted);font-size:.85rem">${dept} • ${year}</div>
+        </div>
+      </div>
+      <div style="font-size:1.3rem">🔔</div>
+    </div>
+    <main>
+      <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
+        <div style="font-size:32px">🕷️</div>
+        <div>
+          <div style="font-weight:700">SPIDER TRACKER</div>
+          <div style="color:var(--muted);font-size:.85rem">Find • Report • Locate</div>
+          <div style="color:var(--accent);font-weight:700;font-size:.85rem">Earn Spider Credits</div>
+        </div>
+      </section>
+      <div class="grid grid-3" id="featureGrid" style="gap:12px"></div>
+    </main>
+    ${renderBottomNav("home")}
+  `;
+  const grid = $("#featureGrid");
+  const cards = [
+    ["🗺️","Campus Map","Navigate Campus","map"],
+    ["👥","Find Faculty","Locate & Contact","facultyDir"],
+    ["📣","Report Location","Update Faculty Location","report"],
+    ["🎁","My Rewards","Credits & Tokens","rewards"],
+    ["🏆","Leaderboard","Top Contributors","leaderboard"],
+    ["📢","Announcements","College Updates","home"],
+  ];
+  if (grid) {
+    grid.innerHTML = cards.map(c => `
+      <div class="card" onclick="navigate('${c[3]}')" style="cursor:pointer;padding:14px;text-align:center">
+        <div style="font-size:1.8rem;margin-bottom:6px">${c[0]}</div>
+        <div style="font-weight:700;font-size:.95rem">${c[1]}</div>
+        <div style="color:var(--muted);font-size:.8rem">${c[2]}</div>
+      </div>
+    `).join("");
+  }
+  loadHomeData();
+}
+// Screen 5: Campus Map
+function showMap() {
+  renderScreen("map");
+  renderBottomNav("map");
+}
+function renderMap() {
+  $("app").innerHTML = `
+    <div class="top">
+      <div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Campus Map</span></div>
+      <span style="font-size:1.2rem">🔍</span>
+    </div>
+    <main style="padding:8px">
+      <div style="display:flex;gap:8px;margin-bottom:8px;overflow-x:auto">
+        <div class="chip active" style="background:var(--accent);color:#fff;border-color:var(--accent)">All</div>
+        <div class="chip">Blocks</div>
+        <div class="chip">Facilities</div>
+        <div class="chip">Sports</div>
+      </div>
+      <div class="muted small" style="margin-bottom:6px">Sample campus layout (development data). Locations are editable by admins.</div>
+      <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh">
+        <svg id="map" style="width:100%;height:100%"></svg>
+        <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px">
+          <button class="btn small" onclick="zoomIn()">+</button>
+          <button class="btn small" onclick="zoomOut()">−</button>
+          <button class="btn small" onclick="locateMe()">◎</button>
+        </div>
+      </div>
+    </main>
+    ${renderBottomNav("map")}
+  `;
+  renderMapSVG();
+}
+// Screen 6: Building page
+function showBuilding(building) {
+  state.building = building || state.building;
+  navigate("building");
+}
+async function renderBuilding(building) {
+  building = building || {};
+  const name = building.name || "Admin Block";
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('map')" style="cursor:pointer">←</span><span style="font-weight:700">${name}</span></div><span>🔍</span></div>
+    <main style="padding:8px">
+      <div style="height:160px;border-radius:var(--radius);background:linear-gradient(135deg,#3a0a0e,#1a1a1a);display:flex;align-items:flex-end;padding:12px;margin-bottom:12px;border:1px solid var(--line)">
+        <span style="font-weight:700;font-size:1.2rem">${name.toUpperCase()}</span>
+      </div>
+      <h2 style="margin:0 0 4px">${name}</h2>
+      <p style="color:var(--muted);margin:0 0 12px">Administrative and academic operations of the institute.</p>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div class="tab active">Departments</div>
+        <div class="tab">Faculty</div>
+        <div class="tab">Facilities</div>
+      </div>
+      <div id="buildingContent"></div>
+      <button class="btn" style="width:100%;margin-top:12px">Navigate on Map →</button>
+    </main>
+    ${renderBottomNav("building")}
+  `;
+  const content = $("#buildingContent");
+  if (content) {
+    content.innerHTML = "<p class='muted'>Loading...</p>";
+    try {
+      const facs = await api("/api/faculty");
+      const here = facs.filter(f => (f.last_report || {}).location_id == (building.id));
+      if (here.length) {
+        content.innerHTML = here.map(f => `<div style="display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer" onclick="showFacultyProfile(${f.id})"><span>${f.name} <span style='color:var(--muted);font-size:.8rem'>${f.designation} · ${f.department}</span></span><span style="color:var(--muted)">›</span></div>`).join("");
+      } else {
+        content.innerHTML = "<p class='muted'>No faculty currently reported at this location.</p>";
+      }
+    } catch (e) {
+      content.innerHTML = "<p class='muted'>Could not load faculty.</p>";
+    }
+  }
+}
+// Screen 7: Faculty Directory
+function showFacultyDir() {
+  renderScreen("facultyDir");
+  renderBottomNav("facultyDir");
+}
+function renderFacultyDir() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Faculty Directory</span></div><div style="display:flex;gap:8px"><span>🔍</span><span>⚙</span></div></div>
+    <main style="padding:8px">
+      <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🔍</span><input id="facSearch" placeholder="Search faculty (name / dept)" style="padding-left:36px" /></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;overflow-x:auto">
+        <div class="chip active" style="background:var(--accent);color:#fff;border-color:var(--accent)">All</div>
+        <div class="chip">R&AI</div><div class="chip">CSE</div><div class="chip">ECE</div><div class="chip">EEE</div>
+      </div>
+      <div id="facList"></div>
+    </main>
+    ${renderBottomNav("facultyDir")}
+  `;
+  renderFacultyList();
+}
+// Screen 8: Faculty Profile
+async function showFacultyProfile(fac) {
+  if (typeof fac === "number" || (typeof fac === "string" && /^\d+$/.test(fac))) {
+    try {
+      const data = await api("/api/faculty/" + fac);
+      state.faculty = data;
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+  } else {
+    state.faculty = fac || state.faculty;
+  }
+  navigate("facultyProfile");
+}
+function renderFacultyProfile(fac) {
+  fac = fac || {};
+  const lr = fac.last_report || {};
+  const name = fac.name || "Dr. S. Karthikeyan";
+  const dept = fac.department || "Robotics & AI";
+  const locName = lr.location_name || "Admin Block";
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('facultyDir')" style="cursor:pointer">←</span><span style="font-weight:700">Faculty Profile</span></div></div>
+    <main style="padding:8px">
+      <section style="text-align:center;padding:16px 0">
+        <div style="width:110px;height:110px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        <h1 style="margin:0;font-size:1.4rem">${name}</h1>
+        <p style="color:var(--muted);margin:4px 0">${fac.designation || "HOD"} - ${dept}</p>
+      </section>
+      <div style="display:flex;justify-content:center;gap:16px;margin:12px 0">
+        <div style="text-align:center"><div style="width:52px;height:52px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto 4px">📞</div><div style="font-size:.75rem;color:var(--muted)">Call</div></div>
+        <div style="text-align:center"><div style="width:52px;height:52px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto 4px">💬</div><div style="font-size:.75rem;color:var(--muted)">Message</div></div>
+        <div style="text-align:center"><div style="width:52px;height:52px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto 4px">✉️</div><div style="font-size:.75rem;color:var(--muted)">Mail</div></div>
+      </div>
+      <section class="card" style="padding:14px;margin-top:12px">
+        <div style="font-weight:700;margin-bottom:8px">Current Location</div>
+        <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}</div>
+        <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
+        <button class="btn ghost small" style="width:100%;margin-top:8px">View on Campus Map</button>
+      </section>
+      <section class="card" style="padding:14px;margin-top:12px">
+        <div style="font-weight:700;margin-bottom:8px">Office Details</div>
+        <div style="color:var(--muted)">Room No. A-102</div>
+      </section>
+    </main>
+    ${renderBottomNav("facultyProfile")}
+  `;
+}
+// Screen 9: Report Location
+function showReport() {
+  renderScreen("report");
+  renderBottomNav("report");
+}
+function renderReport() {
+  const fac = state.reportFaculty;
+  if (!fac) {
+    $("app").innerHTML = `
+      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Report Location</span></div></div>
+      <main><section class="panel"><h2>Report Location</h2><p>Select a faculty member to report.</p><button class="btn" style="margin-top:12px" onclick="navigate('facultyDir')">Choose Faculty</button></section></main>
+      ${renderBottomNav("report")}
+    `;
+    return;
+  }
+  fetch("/api/locations").then(r => r.json()).then(locs => {
+    $("app").innerHTML = `
+      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Report Location</span></div></div>
+      <main style="padding:8px">
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <div class="tab active">Faculty</div>
+          <div class="tab">Facility / Issue</div>
+        </div>
+        <section class="panel" style="padding:14px">
+          <h2 style="margin:0 0 12px">Report Location</h2>
+          <p style="color:var(--muted);margin:0 0 12px">Help your campus community stay connected.</p>
+          <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Select Faculty</label>
+            <select style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+              <option>${fac.name || "Dr. S. Karthikeyan"}</option>
+            </select>
+          </div>
+          <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Current Location</label>
+            <select id="rLoc" required style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+              <option value="">Select a location</option>
+              ${locs.map(l => `<option value="${l.id}">${l.name}</option>`).join("")}
+            </select>
+          </div>
+          <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Add Details (Optional)</label>
+            <textarea id="rNote" rows="3" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;resize:none" maxlength="200" placeholder="Attending lab session."></textarea>
+            <div style="margin-top:4px;color:var(--muted);font-size:.8rem;text-align:right" id="noteCounter">22 / 200</div>
+          </div>
+          <button type="button" class="btn ghost small" style="width:100%;margin-bottom:10px">📷 Attach Photo (Optional)</button>
+          <button type="button" class="btn" style="width:100%" onclick="handleReportSubmit(new Event('submit'))">Submit Report</button>
+          <p style="color:var(--muted);font-size:.8rem;margin-top:8px;text-align:center">⚠️ Valid reports will earn Spider Credits.</p>
+        </section>
+      </main>
+      ${renderBottomNav("report")}
+    `;
+    const note = $("#rNote");
+    if (note) note.addEventListener("input", () => { $("#noteCounter").textContent = note.value.length + " / 200"; });
+    const form = $("#reportForm");
+    // attach submit via button already calls handler; also wrap
+  });
+}
+// Screen 10: My Rewards
+function showRewards() {
+  renderScreen("rewards");
+  renderBottomNav("rewards");
+}
+function renderRewards() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">My Rewards</span></div></div>
+    <main style="padding:8px">
+      <section class="card" style="padding:18px;margin-bottom:12px;border:1px solid var(--accent)">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="font-size:32px">🏆</div>
+          <div>
+            <div style="color:var(--muted);font-size:.85rem">Spider Credits</div>
+            <div id="creditsBalance" style="font-size:2rem;font-weight:700;color:var(--gold)">${state.credits || 0}</div>
+          </div>
+        </div>
+      </section>
+      <section class="card" style="padding:18px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="font-size:32px">🪙</div>
+          <div>
+            <div style="color:var(--muted);font-size:.85rem">Spider Tokens</div>
+            <div id="tokensBalance" style="font-size:2rem;font-weight:700;color:var(--ok)">${state.tokens || 0}</div>
+          </div>
+        </div>
+        <span style="color:var(--muted)">›</span>
+      </section>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.4rem;margin-bottom:4px">🎁</div><div style="font-size:.8rem">Redeem Tokens</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.4rem;margin-bottom:4px">🛒</div><div style="font-size:.8rem">Rewards Store</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.4rem;margin-bottom:4px">📜</div><div style="font-size:.8rem">My History</div></div>
+      </div>
+      <section class="card" style="padding:14px">
+        <h3 style="margin:0 0 8px">How to Earn?</h3>
+        <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Report Faculty Location</span><span style="color:var(--gold)">+10 Credits</span></div>
+        <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Valid Location Update</span><span style="color:var(--gold)">+20 Credits</span></div>
+        <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Daily Activity (Login)</span><span style="color:var(--gold)">+5 Credits</span></div>
+      </section>
+    </main>
+    ${renderBottomNav("rewards")}
+  `;
+  renderCredits();
+}
+// Screen 11: Leaderboard
+function showLeaderboard() {
+  renderScreen("leaderboard");
+  renderBottomNav("leaderboard");
+}
+function renderLeaderboard() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Leaderboard</span></div></div>
+    <main style="padding:8px">
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div class="tab active">This Week</div>
+        <div class="tab">This Month</div>
+        <div class="tab">Overall</div>
+      </div>
+      <div id="lbBody"></div>
+    </main>
+    ${renderBottomNav("leaderboard")}
+  `;
+  loadLeaderboard("week");
+}
+// Screen 12: My Profile
+function showProfile() {
+  renderScreen("profile");
+  renderBottomNav("profile");
+}
+function renderProfile() {
+  if (!state.user) { showLogin(); return; }
+  const u = state.user;
+  const name = u.name || "Student";
+  const reg = u.register_number || u.email || "—";
+  const dept = u.department || (u.department_id ? "Department " + u.department_id : "—");
+  const year = u.year || "—";
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">My Profile</span></div><span style="font-size:1.2rem">✏️</span></div>
+    <main style="padding:8px">
+      <section style="text-align:center;padding:16px 0">
+        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        <h1 style="margin:0;font-size:1.25rem">${name}</h1>
+        <p style="color:var(--muted);margin:4px 0;font-size:.85rem">Reg. No: ${reg}</p>
+        <p style="color:var(--muted);margin:0;font-size:.85rem">${dept} • ${year}</p>
+      </section>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">🏆</div><div id="profileCredits" style="font-size:1.2rem;font-weight:700">${state.credits || 0}</div><div style="color:var(--muted);font-size:.8rem">Credits</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">🪙</div><div id="profileTokens" style="font-size:1.2rem;font-weight:700">${state.tokens || 0}</div><div style="color:var(--muted);font-size:.8rem">Tokens</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">📋</div><div id="profileReports" style="font-size:1.2rem;font-weight:700">${(state._pointsData && state._pointsData.stats && state._pointsData.stats.reports) || 0}</div><div style="color:var(--muted);font-size:.8rem">Reports</div></div>
+      </div>
+      <section class="card" style="padding:0;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>📁</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>🎁</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span>ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
+      </section>
+      <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)">🚪 Logout</button>
+    </main>
+    ${renderBottomNav("profile")}
+  `;
+}
+
+/* ── API ──────────────────────────────────────────────────────────────── */
+const API_BASE = ""; // same origin
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (state.token) headers.Authorization = "Bearer " + state.token;
+  const res = await fetch(API_BASE + path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && state.token) doLogout();
+    const err = data.detail || data.message || "Something went wrong";
+    throw new Error(err);
+  }
+  return data;
+}
+
+async function doLogout() {
+  state.token = null; state.user = null; state.credits = 0; state.tokens = 0;
+  localStorage.removeItem("st_token");
+  const ap = $("#adminPanel"); if (ap) ap.hidden = true;
+  const fp = $("#facultyPanel"); if (fp) fp.hidden = true;
+  renderUserbar();
+  navigate("login");
+  toast("Logged out");
+}
+
+function renderUserbar() {
+  const bar = $("#userbar");
+  if (!bar) return;
+  if (!state.user) {
+    bar.innerHTML = el("button", { class: "btn small", onclick: () => showAuth("login") }, "Log in").outerHTML;
+    return;
+  }
+  const isAdmin = ["dept_admin", "super_admin"].includes(state.user.role);
+  bar.innerHTML = `
+    <span>${state.user.name}</span>
+    ${isAdmin ? el("button", { class: "btn ghost small", onclick: toggleAdmin }, "Admin") : ""}
+    ${state.user.role === "faculty" ? el("button", { class: "btn ghost small", onclick: toggleFacultyPanel }, "My profile") : ""}
+    <button class="btn ghost small" onclick="doLogout()">Log out</button>
+  `;
+}
+
+/* ── AUTH HANDLERS ──────────────────────────────────────────────────── */
+async function handleLogin(e) {
+  e.preventDefault();
+  const email = $("#aEmail").value.trim();
+  const pw = $("#aPass").value;
+  try {
+    const data = await api("/api/login", { method: "POST", body: JSON.stringify({ email, password: pw }) });
+    state.token = data.token;
+    localStorage.setItem("st_token", data.token);
+    state.user = data.user;
+    await loadPoints();
+    $("#authPanel").hidden = true;
+    $("#authForm").reset();
+    afterLogin(data.user);
+    toast("Welcome, " + data.user.name);
+    navigate("home");
+  } catch (err) {
+    $("#authErr").textContent = err.message;
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  const name = $("#aName").value.trim();
+  const regNo = $("#aRegNo").value.trim();
+  const dept = $("#aDept").value;
+  const year = $("#aYear").value;
+  const email = $("#aEmail").value.trim();
+  const pw = $("#aPass").value;
+  try {
+    const deptMap = { "robotics-ai": 1, "cse": 2, "ece": 3, "mech": 4, "civil": 5 };
+    const data = await api("/api/register", { method: "POST", body: JSON.stringify({ name, email, password: pw, register_number: regNo, department_id: deptMap[dept] || null, year: year }) });
+    state.token = data.token;
+    localStorage.setItem("st_token", data.token);
+    state.user = data.user;
+    await loadPoints();
+    $("#authPanel").hidden = true;
+    $("#authForm").reset();
+    afterLogin(data.user);
+    toast("Account created! Welcome, " + data.user.name);
+    navigate("home");
+  } catch (err) {
+    $("#authErr").textContent = err.message;
+  }
+}
+
+/* ── HOME DATA ──────────────────────────────────────────────────────── */
+function loadHomeData() {
+  // fetch faculty nearby, reports, etc.
+  Promise.allSettled([
+    fetch("/api/me", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()),
+    fetch("/api/leaderboard").then(r => r.json()),
+  ]).then(([meRes, lbRes]) => {
+    const meFac = (meRes.status === "fulfilled") ? meRes.value : {};
+    const recentReports = (lbRes.status === "fulfilled") ? (lbRes.value || []) : [];
+    // feature grid
+    const grid = $("#featureGrid");
+    if (grid) {
+      grid.innerHTML = `
+        <div class="card" onclick="navigate('map')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">🗺️</div>
+          <h3>Campus Map</h3>
+          <p>Navigate the campus and see faculty locations</p>
+        </div>
+        <div class="card" onclick="navigate('report')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">✍️</div>
+          <h3>Report Location</h3>
+          <p>Submit a faculty sighting</p>
+        </div>
+        <div class="card" onclick="navigate('rewards')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">💰</div>
+          <h3>My Rewards</h3>
+          <p>Check your Spider Credits & Tokens</p>
+        </div>
+        <div class="card" onclick="navigate('leaderboard')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">🏅</div>
+          <h3>Leaderboard</h3>
+          <p>See top contributors</p>
+        </div>
+        <div class="card" onclick="navigate('facultyDir')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">👥</div>
+          <h3>Faculty Directory</h3>
+          <p>Search and contact faculty</p>
+        </div>
+        <div class="card" onclick="navigate('announcements')" style="cursor:pointer">
+          <div style="font-size:2rem;margin-bottom:4px">📢</div>
+          <h3>Announcements</h3>
+          <p>College updates</p>
+        </div>
+      `;
+    }
+    // dashboard stats
+    const stats = $("#dashboardStats");
+    if (stats) {
+      stats.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px">
+          <div class="card"><div style="font-size:2rem;color:var(--gold)">🏆</div><div style="font-weight:700">${state.credits || 0}</div><div style="color:var(--muted)">Credits</div></div>
+          <div class="card"><div style="font-size:2rem;color:var(--ok)">🎯</div><div style="font-weight:700">${state.tokens || 0}</div><div style="color:var(--muted)">Tokens</div></div>
+          <div class="card"><div style="font-size:2rem;color:var(--ok)">✅</div><div style="font-weight:700">${(meFac?.acceptedReportsCount || 0)}</div><div style="color:var(--muted)">Reports</div></div>
+        </div>
+      `;
+    }
+    // recent updates
+    const updates = $("#recentUpdates");
+    if (updates) {
+      let html = "<h3>Recent Campus Updates</h3>";
+      if (!recentReports.length) html += "<p class='muted'>No recent updates.</p>";
+      else {
+        html += "<ul style='margin:4px 0 0;padding:0'>";
+        recentReports.slice(0, 5).forEach(r => {
+          const confClass = r.confidence === "HIGH" ? "bg-ok" : r.confidence === "MEDIUM" ? "bg-warn" : "bg-bad";
+          html += `<li style="margin:4px 0;padding:4px 8px;background:var(--card2);border-radius:var(--radius)"><span style="color:var(--accent)">${r.faculty}</span> at <span style="color:var(--muted)">${r.location}</span> (${r.status})</li>`;
+        });
+        html += "</ul>";
+      }
+      updates.innerHTML = html;
+    }
+  });
+}
+
+/* ── MAP SVG ──────────────────────────────────────────────────────────── */
+async function renderMapSVG() {
+  const map = $("#map");
+  if (!map) return;
+  let locs = [];
+  let facs = [];
+  try { locs = await api("/api/locations"); } catch (e) { locs = []; }
+  try { facs = await api("/api/faculty"); } catch (e) { facs = []; }
+  const kindClass = (k) => (k === "lab" ? "lab" : k === "facility" ? "facility" : "building");
+  const buildingEls = locs.map(l => `
+    <g class="bld ${kindClass(l.kind)}" data-id="${l.id}" data-name="${l.name}">
+      <rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="8" />
+      <text x="${l.x + l.w/2}" y="${l.y + l.h/2}" text-anchor="middle" dominant-baseline="middle" font-size="12">${l.name}</text>
+    </g>`).join("");
+  // faculty pins: place at center of their last_report location
+  const locById = new Map(locs.map(l => [l.id, l]));
+  const pins = facs.map(f => {
+    const lr = f.last_report || {};
+    const loc = locById.get(lr.location_id);
+    if (!loc) return "";
+    const cx = loc.x + loc.w/2;
+    const cy = loc.y + loc.h/2;
+    return `<g class="pin" data-faculty="${f.id}"><circle cx="${cx}" cy="${cy}" r="10" /><text x="${cx}" y="${cy+3}" class="pinc" text-anchor="middle">${f.id}</text></g>`;
+  }).join("");
+  map.innerHTML = `
+    <svg width="100%" height="500" viewBox="0 0 1000 640" style="background:var(--bg);">
+      <rect x="20" y="20" width="960" height="600" fill="none" stroke="var(--line)" stroke-width="1"/>
+      ${buildingEls}
+      ${pins}
+    </svg>`;
+  document.querySelectorAll("#map .bld").forEach(g => {
+    g.addEventListener("click", () => {
+      const id = g.getAttribute("data-id");
+      const name = g.getAttribute("data-name");
+      showBuilding({ id: id, name: name, desc: `${name} - campus location` });
+    });
+  });
+  document.querySelectorAll("#map .pin").forEach(p => {
+    p.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const fid = p.getAttribute("data-faculty");
+      showFacultyProfile(Number(fid));
+    });
+  });
+}
+
+/* ── BUILDING CONTENT ──────────────────────────────────────────────── */
+function loadBuildingContent(buildingId) {
+  fetch("/buildings/" + buildingId).then(r => r.json()).then(b => {
+    const content = $("#buildingContent");
+    if (!content) return;
+    if (b.id === "admin") {
+      content.innerHTML = `
+        <div class="grid grid-2" style="gap:12px;margin-top:12px">
+          <div>
+            <h3>Departments</h3>
+            <ul style="margin:4px 0 0;padding:0">
+              <li>Principal Office</li>
+              <li>Registrar Office</li>
+              <li>Academic Section</li>
+              <li>Examination Cell</li>
+              <li>Accounts Section</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Faculty</h3>
+            <ul style="margin:4px 0 0;padding:0">
+              <li>Dr. S. Karthikeyan, HOD - Robotics & AI</li>
+              <br/>
+              <li>Mrs. A. Gowri, Asst. Professor - R&AI</li>
+            </ul>
+          </div>
+        </div>
+        <button class="btn" style="width:100%">Navigate on Map</button>
+      `;
+    }
+  });
+}
+
+/* ── FACULTY DIRECTORY ──────────────────────────────────────────────── */
+function renderFacultyList() {
+  fetch("/api/faculty").then(r => r.json()).then(fac => {
+    const list = $("#facList");
+    if (!list) return;
+    let html = "";
+    fac.forEach(f => {
+      const lr = f.last_report || {};
+      const statusClass = lr.status || "UNCONFIRMED";
+      const isOnCampus = statusClass === "HIGH" || statusClass === "MEDIUM";
+      const statusText = isOnCampus ? "On Campus" : (lr.location_name ? `Last seen: ${lr.location_name} ${lr.age_min ? lr.age_min + " min ago" : ""}` : "No recent report");
+      const dotColor = isOnCampus ? "#22C55E" : "#F59E0B";
+      html += `
+        <div class="card" style="padding:12px;margin:8px 0;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="showFacultyProfile(${f.id})">
+          <div style="width:44px;height:44px;border-radius:50%;background:var(--card2);overflow:hidden;flex-shrink:0"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${f.name}"/></div>
+          <div style="flex:1">
+            <div style="font-weight:600;color:var(--text)">${f.name}</div>
+            <div style="color:var(--muted);font-size:.85rem">${f.designation} · ${f.department}</div>
+            <div style="color:var(--muted);font-size:.8rem;margin-top:2px;display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:50%;background:${dotColor};display:inline-block"></span>${statusText}</div>
+          </div>
+          <span style="color:var(--muted)">›</span>
+        </div>
+      `;
+    });
+    list.innerHTML = html || "<p class='muted'>No faculty found.</p>";
+  });
+}
+
+function filterFaculty() {
+  const q = $("#facSearch").value.trim().toLowerCase();
+  const activeChip = document.querySelector("#deptChips .chip.active");
+  const dept = activeChip ? activeChip.value : "";
+  renderFacultyListFilter(q, dept);
+}
+function renderFacultyListFilter(q, dept) {
+  // This would filter based on query and department
+  renderFacultyList();
+}
+
+/* ── REWARDS / CREDITS LOGIC ────────────────────────────────────────── */
+async function awardCredits(amount, reason) {
+  // Balance is authoritative on the backend; refresh after any award.
+  await loadPoints();
+  toast(`+${amount} ${reason}`);
+}
+
+// Daily login bonus (server-side dedup)
+async function awardDailyLogin() {
+  try {
+    const data = await api("/api/me/daily-login", { method: "POST" });
+    state.credits = data.points;
+    state.tokens = data.tokens;
+    renderCredits();
+    if (data.awarded) toast("+5 Credits for daily login!");
+  } catch (e) {
+    // fallback to local tracking if endpoint unavailable
+    const lastLogin = localStorage.getItem("lastLoginDate");
+    const today = new Date().toISOString().split("T")[0];
+    if (lastLogin !== today) {
+      state.credits += 5;
+      renderCredits();
+      localStorage.setItem("lastLoginDate", today);
+      toast("+5 Credits for daily login!");
+    }
+  }
+}
+
+/* ── LEADERBOARD ────────────────────────────────────────────────────── */
+function loadLeaderboard(period) {
+  fetch("/api/leaderboard").then(r => r.json()).then(data => {
+    const body = $("#lbBody");
+    if (!body) return;
+    const rows = Array.isArray(data) ? data : [];
+    let html = "";
+    if (rows.length >= 3) {
+      const medals = ["🥈", "👑", "🥉"];
+      const borders = ["#C0C0C0", "var(--gold)", "#CD7F32"];
+      const sizes = [64, 80, 64];
+      html += `<div style="display:flex;justify-content:center;align-items:flex-end;gap:12px;margin:16px 0 24px">`;
+      [1, 0, 2].forEach(idx => {
+        const r = rows[idx];
+        const you = state.user && r.user_id === state.user.id ? " (You)" : "";
+        html += `
+          <div style="text-align:center;flex:1">
+            <div style="width:${sizes[idx]}px;height:${sizes[idx]}px;border-radius:50%;background:var(--card2);margin:0 auto 6px;overflow:hidden;border:3px solid ${borders[idx]}"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover"/></div>
+            <div style="font-size:1.1rem">${medals[idx]}</div>
+            <div style="font-size:.85rem;font-weight:600">${r.name}${you}</div>
+            <div style="color:var(--gold);font-size:.8rem">${r.points} Credits</div>
+          </div>`;
+      });
+      html += `</div>`;
+    }
+    rows.slice(3).forEach((r, i) => {
+      const you = state.user && r.user_id === state.user.id ? " (You)" : "";
+      html += `<div class="card" style="padding:10px 12px;margin:6px 0;display:flex;align-items:center;gap:12px">
+        <div style="width:28px;height:28px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">${r.rank}</div>
+        <div style="width:36px;height:36px;border-radius:50%;background:var(--card2);overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover"/></div>
+        <div style="flex:1;font-weight:600">${r.name}${you}</div>
+        <div style="color:var(--gold);font-weight:700">${r.points}</div>
+      </div>`;
+    });
+    if (!rows.length) html = "<p class='muted'>No leaderboard data yet.</p>";
+    body.innerHTML = html;
+  }).catch(() => { const b = $("#lbBody"); if (b) b.innerHTML = "<p class='muted'>Could not load leaderboard.</p>"; });
+}
+
+/* ── MISSING HELPERS ─────────────────────────────────────────────────── */
+async function afterLogin(user) {
+  state.user = user;
+  await loadPoints();
+  renderCredits();
+  renderUserbar();
+  await awardDailyLogin();
+}
+function showAuth(mode) { if (mode === "register") showRegister(); else showLogin(); }
+function showForgot() { toast("Password reset not available in demo"); }
+function signInGoogle() { toast("Google sign-in not configured"); }
+function toggleAdmin() {}
+function toggleFacultyPanel() {}
+async function handleReportSubmit(e) {
+  e.preventDefault();
+  if (!state.reportFaculty) { toast("Select a faculty first"); return; }
+  const loc = $("#rLoc").value;
+  const mins = parseInt($("#rWhen").value || "0", 10);
+  const note = $("#rNote") ? $("#rNote").value.trim() : "";
+  try {
+    const data = await api("/api/reports", { method: "POST", body: JSON.stringify({ faculty_id: state.reportFaculty.id, location_id: parseInt(loc, 10), minutes_ago: mins, note: note || null }) });
+    await awardCredits(10, "Report submitted");
+    toast("Report submitted");
+    navigate("home");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+function tabSelect(t) {}
+function tabLb(p) { loadLeaderboard(p); }
+function zoomIn() {}
+function zoomOut() {}
+function locateMe() {}
+function viewOnMap() { navigate("map"); }
+function contactFaculty(kind) { toast(kind + " not available in demo"); }
+function doLogoutSafe() { doLogout(); }
+
+/* ── INIT ─────────────────────────────────────────────────────────────── */
+(async function init() {
+  // Check for existing token
+  const savedToken = localStorage.getItem("st_token");
+  if (savedToken) {
+    try {
+      state.token = savedToken;
+      state.user = await api("/api/me");
+      await loadPoints();
+      renderCredits();
+      renderUserbar();
+      if (state.user.role === "faculty") {
+        navigate("facultyProfile");
+      } else {
+        navigate("home");
+      }
+    } catch (err) {
+      localStorage.removeItem("st_token");
+      init();
+    }
+  } else {
+    // Show splash first, then login
+    showSplash();
+  }
+})();

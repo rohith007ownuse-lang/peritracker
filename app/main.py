@@ -1,0 +1,1035 @@
+"""Spider Tracker - backend (FastAPI + SQLite).
+
+Phase 1 foundation plus Phase 2 hardening plus Phase 3 gamification and
+Phase 4 departmental features: points/badges/leaderboard, availability,
+timetable, department network, lost & found, connect requests, help tickets,
+live confidence + notification engine.
+"""
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .db import SESSION_HOURS, conn, hash_password, init_db
+from .campus import (
+    availability_for,
+    free_now,
+    slot_dict,
+    hhmm,
+    minutes_until_free,
+    DAYS,
+)
+
+# Confidence engine — recency + reliability + conflict detection
+# (same algorithm as the original Phase 1+2 implementation)
+def _confidence(c, faculty_id: int):
+    """Weighted last-reported location.
+
+    Weighes independent reporters by recency (half-life) and reporter reliability,
+    then penalises disagreement between reporters. Individual reports never
+    stack: one account contributes at most its best weight per location.
+    """
+    from datetime import datetime, timedelta
+    now = datetime.now(timezone.utc)
+    RE = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "120"))
+    HLM = max(5.0, RE / 2)
+    cutoff = now - timedelta(minutes=RE)
+    rows = c.execute(
+        """SELECT r.user_id, r.location_id, r.observed_at, l.name AS location_name
+           FROM reports r JOIN locations l ON l.id = r.location_id
+           WHERE r.faculty_id = ? AND r.flagged = 0 AND r.observed_at >= ?
+           ORDER BY r.observed_at DESC""",
+        (faculty_id, iso(cutoff)),
+    ).fetchall()
+
+    empty = {
+        "location_id": None, "location_name": None, "observed_at": None,
+        "reporters": 0, "status": "UNCONFIRMED", "score": 0.0,
+        "conflicts": 0, "age_min": None, "reasons": ["No recent reports"],
+    }
+    if not rows:
+        return empty
+
+    bad_users = {
+        r["user_id"]
+        for r in c.execute(
+            """SELECT user_id FROM reports WHERE flagged = 1 AND submitted_at >= ?
+               GROUP BY user_id HAVING COUNT(*) >= 2""",
+            (iso(now - timedelta(days=90)),),
+        ).fetchall()
+    }
+
+    best: dict[tuple[int, int], float] = {}
+    names: dict[int, str] = {}
+    latest: dict[int, str] = {}
+    for r in rows:
+        age = max(0.0, (now - datetime.fromisoformat(r["observed_at"])).total_seconds() / 60)
+        freshness = 0.5 ** (age / HLM)
+        reliability = 0.4 if r["user_id"] in bad_users else 1.0
+        weight = max(0.05, freshness * reliability)
+        key = (r["user_id"], r["location_id"])
+        if weight > best.get(key, 0.0):
+            best[key] = weight
+        names.setdefault(r["location_id"], r["location_name"])
+        latest.setdefault(r["location_id"], r["observed_at"])
+
+    support: dict[int, float] = {}
+    for (_, loc), weight in best.items():
+        support[loc] = support.get(loc, 0.0) + weight
+    lead = max(support, key=support.get)
+    agreeing = {uid for (uid, loc) in best if loc == lead}
+    conflicts = len({uid for (uid, loc) in best if loc != lead})
+    penalty = 1.0 / (1.0 + 0.6 * conflicts)
+    score = min(1.0, support[lead] / 2.0) * penalty
+
+    if score >= 0.7 and len(agreeing) >= 2:
+        status = "HIGH"
+    elif score >= 0.25:
+        status = "MEDIUM"
+    else:
+        status = "UNCONFIRMED"
+
+    age_min = round((now - datetime.fromisoformat(latest[lead])).total_seconds() / 60, 1)
+    reasons = [
+        f"{len(agreeing)} independent student report{'s' if len(agreeing) != 1 else ''}",
+        f"latest report {int(age_min)} min old",
+    ]
+    if conflicts:
+        other = ", ".join(sorted({names[loc] for (uid, loc) in best if loc != lead}))
+        reasons.append(f"{conflicts} conflicting report{'s' if conflicts != 1 else ''} ({other})")
+    if bad_users & agreeing:
+        reasons.append("includes contributors with flagged reports")
+
+    return {
+        "location_id": lead,
+        "location_name": names[lead],
+        "observed_at": latest[lead],
+        "reporters": len(agreeing),
+        "status": status,
+        "score": round(score, 2),
+        "conflicts": conflicts,
+        "age_min": age_min,
+        "reasons": reasons,
+    }
+
+from .gamify import (
+    award,
+    points_total,
+    points_since,
+    leaderboard,
+    rank_of,
+    user_stats,
+    badges_for,
+    notify,
+    notify_watchers,
+    BADGES,
+    REPORT_POINTS,
+    VERIFY_BONUS,
+)
+
+# Configurable policy values
+REPORT_EXPIRY_MINUTES = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "120"))
+MAX_REPORTS_PER_HOUR = int(os.environ.get("SPIDER_MAX_REPORTS_PER_HOUR", "6"))
+MAX_OBSERVATION_AGE_MIN = 60
+CONFIDENCE_HALF_LIFE_MIN = max(5.0, REPORT_EXPIRY_MINUTES / 2)
+
+# Email domain allowlist
+EMAIL_DOMAINS = [
+    d.strip().lower().lstrip("@")
+    for d in os.environ.get("SPIDER_EMAIL_DOMAINS", "campus.local").split(",")
+    if d.strip()
+]
+
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "static")
+
+app = FastAPI(title="Spider Tracker", version="0.3.0")
+
+
+@app.on_event("startup")
+def _startup():
+    init_db()
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------- auth ----------
+
+class RegisterIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+    register_number: str | None = Field(default=None, max_length=40)
+    department_id: int | None = None
+    year: str | None = Field(default=None, max_length=20)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+def _email_domain_ok(email: str) -> bool:
+    if not EMAIL_DOMAINS:
+        return True
+    domain = email.rsplit("@", 1)[-1]
+    return domain in EMAIL_DOMAINS
+
+
+def current_user(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Login required")
+    token = authorization.split(" ", 1)[1].strip()
+    with conn() as c:
+        row = c.execute(
+            """SELECT u.id, u.name, u.email, u.role, u.faculty_id, u.must_change_password,
+                      u.department_id, u.year, u.register_number
+               FROM sessions s JOIN users u ON u.id = s.user_id
+               WHERE s.token = ? AND s.expires_at > ?""",
+            (token, iso(utcnow())),
+        ).fetchone()
+        if not row:
+            c.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            raise HTTPException(401, "Invalid or expired session")
+    return dict(row)
+
+
+def require_ready(user=Depends(current_user)):
+    if user.get("must_change_password"):
+        raise HTTPException(403, "Set a new password before using Spider Tracker")
+    return user
+
+
+def require_admin(user=Depends(require_ready)):
+    if user["role"] not in ("dept_admin", "super_admin"):
+        raise HTTPException(403, "Administrator access required")
+    return user
+
+
+def require_faculty(user=Depends(require_ready)):
+    if user["role"] != "faculty" or not user.get("faculty_id"):
+        raise HTTPException(403, "Faculty account required")
+    return user
+
+
+def _new_session(c, user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    c.execute(
+        "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+        (token, user_id, iso(utcnow() + timedelta(hours=SESSION_HOURS))),
+    )
+    return token
+
+
+def _public_user(u) -> dict:
+    keys = ("id", "name", "email", "role", "faculty_id", "must_change_password", "department_id", "year", "register_number")
+    return {k: u[k] for k in keys}
+
+
+@app.post("/api/register")
+def register(body: RegisterIn):
+    email = body.email.strip().lower()
+    if "@" not in email:
+        raise HTTPException(400, "Enter a valid email")
+    if not _email_domain_ok(email):
+        allowed = ", ".join(EMAIL_DOMAINS)
+        raise HTTPException(403, f"Registration is limited to college email addresses ({allowed})")
+    h, s = hash_password(body.password)
+    with conn() as c:
+        if c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+            raise HTTPException(409, "An account with this email already exists")
+        cur = c.execute(
+            """INSERT INTO users (name, email, password_hash, salt, role, register_number, department_id, year)
+               VALUES (?,?,?,?, 'student', ?, ?, ?)""",
+            (body.name.strip(), email, h, s, body.register_number, body.department_id, body.year),
+        )
+        user = c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        token = _new_session(c, user["id"])
+    return {"token": token, "user": _public_user(user)}
+
+
+@app.post("/api/login")
+def login(body: LoginIn):
+    email = body.email.strip().lower()
+    with conn() as c:
+        u = c.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if not u:
+            raise HTTPException(401, "Incorrect email or password")
+        h, _ = hash_password(body.password, u["salt"])
+        if not secrets.compare_digest(h, u["password_hash"]):
+            raise HTTPException(401, "Incorrect email or password")
+        c.execute("DELETE FROM sessions WHERE user_id = ?", (u["id"],))
+        token = _new_session(c, u["id"])
+    return {"token": token, "user": _public_user(u)}
+
+
+@app.post("/api/logout")
+def logout(authorization: str | None = Header(default=None)):
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        with conn() as c:
+            c.execute("DELETE FROM sessions WHERE token = ?", (token,))
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(user=Depends(current_user)):
+    return user
+
+
+@app.post("/api/me/daily-login")
+def daily_login(user=Depends(current_user)):
+    """Award the daily login bonus at most once per UTC day (server-side dedup)."""
+    today = utcnow().date().isoformat()
+    with conn() as c:
+        already = c.execute(
+            """SELECT 1 FROM points WHERE user_id = ? AND kind = 'daily_login'
+               AND substr(created_at, 1, 10) = ?""",
+            (user["id"], today),
+        ).fetchone()
+        if already:
+            pts = points_total(c, user["id"])
+            return {"awarded": False, "points": pts, "tokens": pts // 20}
+        award(c, user["id"], "daily_login", 5, f"daily_login:{today}")
+        pts = points_total(c, user["id"])
+    return {"awarded": True, "points": pts, "tokens": pts // 20}
+
+
+@app.post("/api/me/password")
+def change_password(body: PasswordIn, user=Depends(current_user)):
+    if body.current_password == body.new_password:
+        raise HTTPException(400, "Choose a password you have not used here before")
+    h, s = hash_password(body.new_password)
+    with conn() as c:
+        row = c.execute("SELECT salt, password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
+        current, _ = hash_password(body.current_password, row["salt"])
+        if not secrets.compare_digest(current, row["password_hash"]):
+            raise HTTPException(401, "Current password is incorrect")
+        c.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, must_change_password = 0 WHERE id = ?",
+            (h, s, user["id"]),
+        )
+    return {"ok": True}
+
+
+# ---------- reference data ----------
+
+@app.get("/api/departments")
+def departments():
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT id, name, short FROM departments ORDER BY name").fetchall()]
+
+
+@app.get("/api/locations")
+def locations():
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM locations ORDER BY id").fetchall()]
+
+
+# ---------- confidence ----------
+
+# The _confidence engine from db.py is reused; its result dict now carries a
+# `notified` flag for the frontend via /api/me/faculty.
+
+
+# ---------- faculty (public search) ----------
+
+def _faculty_dict(c, f):
+    d = {k: f[k] for k in ("id", "name", "designation", "specialization")}
+    d["department"] = f["department_name"]
+    d["department_short"] = f["department_short"]
+    d["department_id"] = f["department_id"]
+    d["last_report"] = _confidence(c, f["id"])
+    slots = availability_for(c, f["id"])
+    d["availability"] = slots
+    d["free_now"] = free_now(slots)
+    return d
+
+
+_FACULTY_SQL = """SELECT f.*, d.name AS department_name, d.short AS department_short
+                  FROM faculty f JOIN departments d ON d.id = f.department_id
+                  WHERE f.visible = 1"""
+
+
+@app.get("/api/faculty")
+def search_faculty(q: str = Query(default="", max_length=80), department_id: int | None = None):
+    sql, args = _FACULTY_SQL, []
+    if q.strip():
+        like = f"%{q.strip()}%"
+        sql += " AND (f.name LIKE ? OR f.designation LIKE ? OR f.specialization LIKE ? OR d.name LIKE ?)"
+        args += [like] * 4
+    if department_id:
+        sql += " AND f.department_id = ?"
+        args.append(department_id)
+    sql += " ORDER BY f.name LIMIT 50"
+    with conn() as c:
+        return [_faculty_dict(c, f) for f in c.execute(sql, args).fetchall()]
+
+
+@app.get("/api/faculty/{faculty_id}")
+def faculty_detail(faculty_id: int):
+    with conn() as c:
+        f = c.execute(_FACULTY_SQL + " AND f.id = ?", (faculty_id,)).fetchone()
+        if not f:
+            raise HTTPException(404, "Faculty member not found")
+        return _faculty_dict(c, f)
+
+
+# ---------- faculty self-service ----------
+
+_ME_FACULTY_SQL = """SELECT f.*, d.name AS department_name, d.short AS department_short
+                     FROM faculty f JOIN departments d ON d.id = f.department_id
+                     WHERE f.id = ?"""
+
+
+@app.get("/api/me/faculty")
+def my_faculty(user=Depends(require_faculty)):
+    with conn() as c:
+        f = c.execute(_ME_FACULTY_SQL, (user["faculty_id"],)).fetchone()
+        if not f:
+            raise HTTPException(404, "Faculty profile not found")
+        d = _faculty_dict(c, f)
+        d["visible"] = bool(f["visible"])
+    return d
+
+
+@app.get("/api/me/faculty/reports")
+def my_reports(limit: int = Query(default=30, le=100), user=Depends(require_faculty)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT r.id, r.observed_at, r.submitted_at, r.note, r.flagged,
+                      l.name AS location
+               FROM reports r JOIN locations l ON l.id = r.location_id
+               WHERE r.faculty_id = ? AND r.submitted_at >= ?
+               ORDER BY r.submitted_at DESC LIMIT ?""",
+            (user["faculty_id"], iso(utcnow() - timedelta(days=7)), limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+class DisputeIn(BaseModel):
+    message: str = Field(min_length=5, max_length=500)
+    report_id: int | None = None
+
+
+@app.post("/api/me/faculty/disputes")
+def raise_dispute(body: DisputeIn, user=Depends(require_faculty)):
+    with conn() as c:
+        if body.report_id is not None:
+            report = c.execute(
+                "SELECT id, faculty_id, flagged FROM reports WHERE id = ?", (body.report_id,)
+            ).fetchone()
+            if not report or report["faculty_id"] != user["faculty_id"]:
+                raise HTTPException(404, "Report not found")
+            c.execute("UPDATE reports SET flagged = 1 WHERE id = ?", (body.report_id,))
+        c.execute(
+            """INSERT INTO disputes (faculty_id, report_id, user_id, message)
+               VALUES (?,?,?,?)""",
+            (user["faculty_id"], body.report_id, user["id"], body.message.strip()),
+        )
+    return {"ok": True}
+
+
+@app.post("/api/me/faculty/visibility")
+def my_visibility(visible: bool, user=Depends(require_faculty)):
+    with conn() as c:
+        c.execute("UPDATE faculty SET visible = ? WHERE id = ?", (1 if visible else 0, user["faculty_id"]))
+    return {"ok": True, "visible": visible}
+
+
+# ---------- reporting ----------
+
+class ReportIn(BaseModel):
+    faculty_id: int
+    location_id: int
+    minutes_ago: int = Field(default=0, ge=0, le=MAX_OBSERVATION_AGE_MIN)
+    note: str | None = Field(default=None, max_length=140)
+
+
+@app.post("/api/reports")
+def submit_report(body: ReportIn, user=Depends(require_ready)):
+    now = utcnow()
+    observed = now - timedelta(minutes=body.minutes_ago)
+    with conn() as c:
+        fac = c.execute("SELECT id FROM faculty WHERE id = ? AND visible = 1", (body.faculty_id,)).fetchone()
+        loc = c.execute("SELECT id FROM locations WHERE id = ?", (body.location_id,)).fetchone()
+        if not fac or not loc:
+            raise HTTPException(404, "Unknown faculty member or location")
+        recent = c.execute(
+            "SELECT COUNT(*) FROM reports WHERE user_id = ? AND submitted_at >= ?",
+            (user["id"], iso(now - timedelta(hours=1))),
+        ).fetchone()[0]
+        if recent >= MAX_REPORTS_PER_HOUR:
+            raise HTTPException(429, f"Report limit reached ({MAX_REPORTS_PER_HOUR} per hour). Try again later.")
+        dup = c.execute(
+            """SELECT 1 FROM reports WHERE user_id = ? AND faculty_id = ? AND location_id = ?
+               AND submitted_at >= ?""",
+            (user["id"], body.faculty_id, body.location_id, iso(now - timedelta(minutes=10))),
+        ).fetchone()
+        if dup:
+            raise HTTPException(409, "You already reported this faculty member at this location recently")
+        cur = c.execute(
+            """INSERT INTO reports (user_id, faculty_id, location_id, observed_at, submitted_at, note)
+               VALUES (?,?,?,?,?,?)""",
+            (user["id"], body.faculty_id, body.location_id, iso(observed), iso(now), (body.note or "").strip() or None),
+        )
+        report_id = cur.lastrowid
+        # Award points (submit)
+        award(c, user["id"], "report", REPORT_POINTS, f"report:{report_id} faculty {body.faculty_id} at {body.location_id}")
+        # Validated bonus: if this report pushes the faculty location to HIGH confidence
+        # and this user contributed to it, award the bonus once per report.
+        conf = _confidence(c, body.faculty_id)
+        if conf.get("status") == "HIGH" and conf.get("location_id") == body.location_id:
+            already = c.execute(
+                "SELECT 1 FROM points WHERE user_id = ? AND kind = 'verify' AND note = ?",
+                (user["id"], f"verify:{report_id}"),
+            ).fetchone()
+            if not already:
+                award(c, user["id"], "verify", VERIFY_BONUS, f"verify:{report_id}")
+        # Notify watchers (only for MEDIUM/HIGH confidence)
+        notify_watchers(c, body.faculty_id, conf, exclude_user_id=user["id"])
+        # Refresh the last-report for this faculty
+        last = conf
+        return {"ok": True, "last_report": last, "report_id": report_id}
+
+
+# ---------- admin ----------
+
+@app.get("/api/admin/reports")
+def admin_reports(limit: int = Query(default=50, le=200), admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT r.id, r.observed_at, r.submitted_at, r.note, r.flagged,
+                      u.email AS reporter, f.name AS faculty, l.name AS location
+               FROM reports r JOIN users u ON u.id = r.user_id
+               JOIN faculty f ON f.id = r.faculty_id JOIN locations l ON l.id = r.location_id
+               ORDER BY r.submitted_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/reports/{report_id}/flag")
+def flag_report(report_id: int, flagged: bool = True, admin=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("UPDATE reports SET flagged = ? WHERE id = ?", (1 if flagged else 0, report_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Report not found")
+    return {"ok": True}
+
+
+@app.get("/api/admin/faculty")
+def admin_faculty(admin=Depends(require_admin)):
+    """Full faculty list including opted-out members."""
+    with conn() as c:
+        rows = c.execute(
+            """SELECT f.id, f.name, f.designation, f.visible, d.name AS department,
+                      (SELECT COUNT(*) FROM users u WHERE u.faculty_id = f.id) AS accounts
+               FROM faculty f JOIN departments d ON d.id = f.department_id
+               ORDER BY d.name, f.name"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/faculty/{faculty_id}/visibility")
+def set_visibility(faculty_id: int, visible: bool, admin=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("UPDATE faculty SET visible = ? WHERE id = ?", (1 if visible else 0, faculty_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Faculty member not found")
+    return {"ok": True, "visible": visible}
+
+
+class LocationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    kind: str = Field(default="building", pattern="^(building|lab|facility)$")
+    building: str | None = Field(default=None, max_length=80)
+    x: float = Field(ge=0, le=1000)
+    y: float = Field(ge=0, le=640)
+    w: float = Field(gt=10, le=1000)
+    h: float = Field(gt=10, le=640)
+
+
+@app.post("/api/admin/locations")
+def add_location(body: LocationIn, admin=Depends(require_admin)):
+    with conn() as c:
+        if body.x + body.w > 1000 or body.y + body.h > 640:
+            raise HTTPException(400, "Location must fit inside the 1000x640 map canvas")
+        cur = c.execute(
+            "INSERT INTO locations (name, kind, building, x, y, w, h) VALUES (?,?,?,?,?,?,?)",
+            (body.name.strip(), body.kind, (body.building or "").strip() or None,
+             body.x, body.y, body.w, body.h),
+        )
+        row = c.execute("SELECT * FROM locations WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+class FacultyAccountIn(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+
+
+@app.post("/api/admin/faculty/{faculty_id}/account")
+def create_faculty_account(faculty_id: int, body: FacultyAccountIn, admin=Depends(require_admin)):
+    email = body.email.strip().lower()
+    h, s = hash_password(body.password)
+    with conn() as c:
+        fac = c.execute("SELECT id, name, department_id FROM faculty WHERE id = ?", (faculty_id,)).fetchone()
+        if not fac:
+            raise HTTPException(404, "Faculty member not found")
+        if c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+            raise HTTPException(409, "An account with this email already exists")
+        c.execute(
+            """INSERT INTO users (name, email, password_hash, salt, role, department_id, faculty_id)
+               VALUES (?,?,?,?, 'faculty', ?, ?)""",
+            (fac["name"], email, h, s, fac["department_id"], fac["id"]),
+        )
+    return {"ok": True, "email": email}
+
+
+@app.get("/api/admin/disputes")
+def admin_disputes(status: str = "open", admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT d.id, d.report_id, d.message, d.status, d.created_at,
+                      f.name AS faculty, u.email AS raised_by
+               FROM disputes d JOIN faculty f ON f.id = d.faculty_id
+               JOIN users u ON u.id = d.user_id
+               WHERE d.status = ? ORDER BY d.created_at DESC""",
+            (status,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/disputes/{dispute_id}/resolve")
+def resolve_dispute(dispute_id: int, status: str = "resolved", unflag: bool = False, admin=Depends(require_admin)):
+    if status not in ("resolved", "rejected"):
+        raise HTTPException(400, "Status must be 'resolved' or 'rejected'")
+    with conn() as c:
+        d = c.execute("SELECT report_id FROM disputes WHERE id = ?", (dispute_id,)).fetchone()
+        if not d:
+            raise HTTPException(404, "Dispute not found")
+        c.execute("UPDATE disputes SET status = ?, resolved_at = ? WHERE id = ?", (status, iso(utcnow()), dispute_id))
+        if unflag and d["report_id"]:
+            c.execute("UPDATE reports SET flagged = 0 WHERE id = ?", (d["report_id"],))
+    return {"ok": True, "status": status}
+
+
+@app.get("/api/admin/config")
+def admin_config(admin=Depends(require_admin)):
+    return {
+        "report_expiry_minutes": REPORT_EXPIRY_MINUTES,
+        "max_reports_per_hour": MAX_REPORTS_PER_HOUR,
+        "max_observation_age_minutes": MAX_OBSERVATION_AGE_MIN,
+        "session_hours": SESSION_HOURS,
+        "confidence_half_life_minutes": CONFIDENCE_HALF_LIFE_MIN,
+        "email_domains": EMAIL_DOMAINS or ["any domain"],
+    }
+
+
+# ---------- availability ----------
+
+class FacultyAvailSlotIn(BaseModel):
+    weekday: int = Field(ge=0, le=6)  # 0=Monday
+    start_min: int
+    end_min: int
+    room: str | None = Field(default=None, max_length=20)
+
+
+@app.post("/api/me/faculty/availability")
+def set_availability(slots: list[FacultyAvailSlotIn], user=Depends(require_faculty)):
+    """Set this faculty's weekly consultation windows (times in campus local minutes)."""
+    with conn() as c:
+        # Remove existing
+        c.execute("DELETE FROM availability WHERE faculty_id = ?", (user["faculty_id"],))
+        for s in slots:
+            c.execute(
+                "INSERT INTO availability (faculty_id, weekday, start_min, end_min, room) VALUES (?,?,?,?,?)",
+                (user["faculty_id"], s.weekday, s.start_min, s.end_min, (s.room or "").strip()),
+            )
+    return {"ok": True, "count": len(slots)}
+
+
+@app.get("/api/me/faculty/availability")
+def get_availability(user=Depends(require_faculty)):
+    with conn() as c:
+        return availability_for(c, user["faculty_id"])
+
+
+@app.get("/api/me/faculty/availability/now")
+def free_now_slot(user=Depends(require_faculty)):
+    with conn() as c:
+        slots = availability_for(c, user["faculty_id"])
+    return free_now(slots)
+
+
+# ---------- timetable / department network ----------
+
+class TimetableSlotIn(BaseModel):
+    department_id: int
+    semester: int
+    weekday: int = Field(ge=0, le=4)  # 0..Friday
+    start_min: int
+    end_min: int
+    subject: str = Field(min_length=1, max_length=80)
+    faculty_id: int | None = Field(default=None, ge=0)
+    room: str | None = Field(default=None, max_length=20)
+
+
+@app.post("/api/me/faculty/timetable")
+def set_timetable(slots: list[TimetableSlotIn], user=Depends(require_faculty)):
+    """Set a faculty's weekly teaching slots. Faculty are assigned by dept admin; students see this view."""
+    with conn() as c:
+        c.execute("DELETE FROM timetable WHERE department_id IN (SELECT department_id FROM faculty WHERE id = ?)", (user["faculty_id"],))
+        for s in slots:
+            c.execute(
+                """INSERT INTO timetable
+                   (department_id, semester, weekday, start_min, end_min, subject, faculty_id, room)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (s.department_id, s.semester, s.weekday, s.start_min, s.end_min, s.subject, s.faculty_id, (s.room or "").strip()),
+            )
+    return {"ok": True, "count": len(slots)}
+
+
+@app.get("/api/me/faculty/timetable")
+def get_timetable(department_id: int = Query(default=None), semester: int = Query(default=None), user=Depends(require_faculty)):
+    with conn() as c:
+        q = "SELECT t.*, f.name AS faculty_name FROM timetable t LEFT JOIN faculty f ON f.id = t.faculty_id WHERE 1=1"
+        args = []
+        if department_id:
+            q += " AND t.department_id = ?"
+            args.append(department_id)
+        if semester is not None:
+            q += " AND t.semester = ?"
+            args.append(semester)
+        if user["role"] != "super_admin":
+            q += " AND (t.faculty_id IS NULL OR t.faculty_id = ?)"
+            args.append(user["faculty_id"])
+        rows = c.execute(q, args).fetchall()
+        out = []
+        for r in rows:
+            out.append({
+                "id": r["id"],
+                "weekday": r["weekday"],
+                "day": DAYS[r["weekday"]],
+                "start_min": r["start_min"],
+                "end_min": r["end_min"],
+                "start": hhmm(r["start_min"]),
+                "end": hhmm(r["end_min"]),
+                "subject": r["subject"],
+                "faculty": r["faculty_name"],
+                "room": r["room"],
+            })
+        return out
+
+
+@app.get("/api/admin/timetable")
+def admin_timetable(department_id: int = Query(default=None), semester: int = Query(default=None), admin=Depends(require_admin)):
+    with conn() as c:
+        q = "SELECT t.*, f.name AS faculty_name FROM timetable t LEFT JOIN faculty f ON f.id = t.faculty_id WHERE 1=1"
+        args = []
+        if department_id:
+            q += " AND t.department_id = ?"
+            args.append(department_id)
+        if semester is not None:
+            q += " AND t.semester = ?"
+            args.append(semester)
+        rows = c.execute(q, args).fetchall()
+        out = []
+        for r in rows:
+            out.append({
+                "id": r["id"],
+                "department_id": r["department_id"],
+                "semester": r["semester"],
+                "weekday": r["weekday"],
+                "day": DAYS[r["weekday"]],
+                "start_min": r["start_min"],
+                "end_min": r["end_min"],
+                "start": hhmm(r["start_min"]),
+                "end": hhmm(r["end_min"]),
+                "subject": r["subject"],
+                "faculty": r["faculty_name"],
+                "room": r["room"],
+            })
+        return out
+
+
+# ---------- department links (network graph) ----------
+
+class LinkIn(BaseModel):
+    label: str = Field(min_length=2, max_length=80)
+    weight: int = Field(default=1, ge=1)
+
+
+@app.post("/api/admin/department-links")
+def add_link(link: LinkIn, admin=Depends(require_admin)):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO department_links (a_id, b_id, label, weight) VALUES (?,?,?,?)",
+            (link.a_id, link.b_id, link.label, link.weight),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/admin/department-links")
+def list_links(admin=Depends(require_admin)):
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM department_links").fetchall()]
+
+
+# ---------- watchlist (follow faculty / department) ----------
+
+class WatchAddIn(BaseModel):
+    kind: str = Field(pattern="^(faculty|department)$")
+    target_id: int
+
+
+@app.post("/api/me/faculty/watch")
+def add_watch(body: WatchAddIn, user=Depends(require_faculty)):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO watchlist (user_id, kind, target_id) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+            (user["id"], body.kind, body.target_id),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/me/faculty/watchlist")
+def list_watchlist(user=Depends(require_faculty)):
+    with conn() as c:
+        rows = c.execute("SELECT kind, target_id FROM watchlist WHERE user_id = ?", (user["id"],)).fetchall()
+    return [{"kind": r["kind"], "target_id": r["target_id"]} for r in rows]
+
+
+# ---------- lost & found ----------
+
+class LostFoundIn(BaseModel):
+    kind: str = Field(pattern="^(lost|found)$")
+    title: str = Field(min_length=2, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    location_id: int | None = Field(default=None, ge=0)
+
+
+@app.post("/api/me/lost-found")
+def post_lost_found(body: LostFoundIn, user=Depends(require_ready)):
+    with conn() as c:
+        c.execute(
+            """INSERT INTO lost_found (user_id, kind, title, description, location_id, status)
+               VALUES (?,?,?,?,?,?)""",
+            (user["id"], body.kind, body.title, (body.description or "").strip(), body.location_id, "open"),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/admin/lost-found")
+def admin_lost_found(status: str = "open", admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT lf.id, lf.title, lf.kind, u.name AS reporter, l.name AS location,
+                      lf.status, lf.created_at
+               FROM lost_found lf JOIN users u ON u.id = lf.user_id
+               LEFT JOIN locations l ON l.id = lf.location_id
+               WHERE lf.status = ? ORDER BY lf.created_at DESC""",
+            (status,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/lost-found/{lf_id}/resolve")
+def resolve_lost_found(lf_id: int, status: str = "resolved", admin=Depends(require_admin)):
+    with conn() as c:
+        c.execute("UPDATE lost_found SET status = ?, resolved_at = ? WHERE id = ?", (status, iso(utcnow()), lf_id))
+    return {"ok": True}
+
+
+# ---------- connect requests (student -> faculty) ----------
+
+class ConnectIn(BaseModel):
+    faculty_id: int = Field(ge=0)
+    topic: str = Field(min_length=2, max_length=80)
+    message: str = Field(default=None, max_length=500)
+    preferred_at: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/me/connect")
+def submit_connect(body: ConnectIn, user=Depends(require_ready)):
+    with conn() as c:
+        c.execute(
+            """INSERT INTO connect_requests (student_id, faculty_id, topic, message, preferred_at, status)
+               VALUES (?,?,?,?,?,?)""",
+            (user["id"], body.faculty_id, body.topic, (body.message or "").strip(), body.preferred_at, "pending"),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/admin/connect-requests")
+def admin_connect_requests(status: str = "pending", admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT cr.id, cr.topic, cr.message, cr.preferred_at, cr.status, cr.reply,
+                      s.name AS student, f.name AS faculty
+               FROM connect_requests cr JOIN users s ON s.id = cr.student_id
+               JOIN faculty f ON f.id = cr.faculty_id
+               WHERE cr.status = ? ORDER BY cr.created_at DESC""",
+            (status,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+class ReplyIn(BaseModel):
+    reply: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/admin/connect-requests/{req_id}/reply")
+def reply_connect(req_id: int, body: ReplyIn, admin=Depends(require_admin)):
+    with conn() as c:
+        c.execute("UPDATE connect_requests SET status = 'done', reply = ? WHERE id = ?", (body.reply, req_id))
+    return {"ok": True}
+
+
+# ---------- help tickets ----------
+
+class HelpTicketIn(BaseModel):
+    category: str = Field(min_length=2, max_length=50)
+    subject: str = Field(min_length=2, max_length=100)
+    body: str = Field(min_length=5, max_length=1000)
+
+
+@app.post("/api/me/help-ticket")
+def post_help_ticket(body: HelpTicketIn, user=Depends(require_ready)):
+    with conn() as c:
+        c.execute(
+            """INSERT INTO help_tickets (user_id, category, subject, body, status)
+               VALUES (?,?,?,?,?)""",
+            (user["id"], body.category, body.subject, body.body, "open"),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/admin/help-tickets")
+def admin_help_tickets(status: str = "open", admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT ht.id, ht.category, ht.subject, ht.body, ht.status, ht.reply,
+                      u.name AS asker
+               FROM help_tickets ht JOIN users u ON u.id = ht.user_id
+               WHERE ht.status = ? ORDER BY ht.created_at DESC""",
+            (status,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/help-tickets/{ht_id}/reply")
+def reply_help_ticket(ht_id: int, body: ReplyIn, admin=Depends(require_admin)):
+    with conn() as c:
+        c.execute("UPDATE help_tickets SET status = 'answered', reply = ? WHERE id = ?", (body.reply, ht_id))
+    return {"ok": True}
+
+
+# ---------- leaderboard ----------
+
+@app.get("/api/leaderboard")
+def leaderboard_api(since: str | None = Query(default=None), limit: int = Query(default=20)):
+    since_dt = None
+    if since:
+        try:
+            since_dt = datetime.fromisoformat(since)
+        except ValueError:
+            pass
+    with conn() as c:
+        return leaderboard(c, since_dt, limit)
+
+
+@app.get("/api/faculty/{faculty_id}/availability")
+def faculty_availability(faculty_id: int):
+    with conn() as c:
+        return availability_for(c, faculty_id)
+
+
+@app.get("/api/me/points")
+def my_points(user=Depends(current_user)):
+    with conn() as c:
+        pts = points_total(c, user["id"])
+        rank = rank_of(c, user["id"])
+        since = utcnow() - timedelta(days=30)
+        recent = points_since(c, user["id"], since)
+        us = user_stats(c, user["id"], _confidence)
+        ubs = badges_for(c, user["id"], _confidence)
+    return {
+        "points": pts,
+        "tokens": pts // 20,
+        "rank": rank,
+        "recent_30d": recent,
+        "badges": ubs,
+        "stats": us,
+    }
+
+
+# ---------- notifications (student-facing) ----------
+
+@app.get("/api/me/notifications")
+def list_notifications(user=Depends(current_user)):
+    with conn() as c:
+        rows = c.execute(
+            "SELECT id, kind, title, body, link, read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC",
+            (user["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/me/notifications/{nid}/read")
+def mark_notification_read(nid: int, user=Depends(current_user)):
+    with conn() as c:
+        c.execute("UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?", (nid, user["id"]))
+    return {"ok": True}
+
+
+# ---------- assistant / eye-contact / last-sighting per building ----------
+
+class AssistantQ(BaseModel):
+    kind: str = Field(default="last", pattern="^(last|by_day)$")
+
+
+@app.get("/api/me/assistant")
+def assistant_view(user=Depends(current_user), kind: str = Query(default="last", pattern="^(last|by_day)$")):
+    """Small helper the assistant panel shows: who's around, when last seen, campus help queue."""
+    with conn() as c:
+        # Get last confidence status per faculty this user has reported
+        q = """SELECT r.faculty_id, r.location_id, r.submitted_at
+               FROM reports r WHERE r.user_id = ? AND r.flagged = 0"""
+        total_pts = points_total(c, user["id"])
+        my_watches = c.execute("SELECT kind, target_id FROM watchlist WHERE user_id = ?", (user["id"],)).fetchall()
+        watches = [{"kind": r["kind"], "target_id": r["target_id"]} for r in my_watches]
+    return {
+        "points": total_pts,
+        "watches": watches,
+        "kind": kind,
+        "notes": [
+            f"You have {total_pts} points across reports, badges, help & connect requests.",
+            "Use the side panels for Lost & Found, Connect, and Help tickets.",
+        ],
+    }
+
+
+# ---------- frontend ----------
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

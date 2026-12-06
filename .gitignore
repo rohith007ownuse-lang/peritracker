@@ -1,0 +1,28 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Database (contains user data / credentials)
+*.db
+*.db-wal
+*.db-shm
+*.db.bak
+spider.db*
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+/tmp/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db
