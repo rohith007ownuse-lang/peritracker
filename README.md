@@ -9,7 +9,7 @@ Student-powered campus faculty finder. FastAPI + SQLite backend, plain HTML/CSS/
 
 The database (`spider.db`) is created and seeded on first start with sample departments, faculty, and a placeholder campus layout. An existing database is migrated in place on startup.
 
-Admin login: `admin@campus.local` / `admin123`. The demo password is flagged for replacement — the UI forces a new password before any admin action is allowed (set `SPIDER_ADMIN_PASSWORD` before the first run to avoid this).
+Admin login: `admin@campus.local` / `SpiderAdmin@2026!`. The seeded password is flagged for replacement on first run unless `SPIDER_ADMIN_PASSWORD` is set before the first run. Spider Credits are backed by the SQLite `points` ledger; Spider Tokens are derived as one per 20 credits. Campus map locations and faculty are development sample data.
 
 ## Configuration
 
