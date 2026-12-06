@@ -188,6 +188,7 @@ function renderLogin() {
           </div>
           <button type="submit" class="btn" style="width:100%">Login →</button>
           <p class="muted small" style="margin:12px 0;text-align:center"><a href="#" onclick="showForgot()">Forgot Password?</a></p>
+          <p class="muted small" style="margin:4px 0;text-align:center">No account? <a href="#" onclick="showRegister()">Sign up</a></p>
           <div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;height:1px;background:var(--line)"></div><span class="muted small">or</span><div style="flex:1;height:1px;background:var(--line)"></div></div>
           <button type="button" class="btn join" style="width:100%" onclick="signInGoogle()"><span style="margin-right:8px">G</span>Continue with Google</button>
         </form>
