@@ -252,6 +252,23 @@ CREATE TABLE IF NOT EXISTS buildings (
 );
 CREATE INDEX IF NOT EXISTS idx_buildings_name ON buildings(name);
 
+CREATE TABLE IF NOT EXISTS complaints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    category TEXT NOT NULL DEFAULT 'facility',
+    location_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'Submitted',
+    assigned_to INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (location_id) REFERENCES locations(id),
+    FOREIGN KEY (assigned_to) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
+
 CREATE TABLE IF NOT EXISTS password_resets (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,

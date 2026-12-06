@@ -1114,6 +1114,13 @@ class BuildingIn(BaseModel):
     location_id: int | None = Field(default=None, ge=1)
 
 
+class ComplaintIn(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    category: str = Field(default="facility", max_length=40)
+    location_id: int | None = Field(default=None, ge=1)
+
+
 class CampusUpdateIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     body: str | None = Field(default=None, max_length=1000)
@@ -1315,6 +1322,44 @@ def set_user_status(user_id: int, status: str = Query(...), admin=Depends(requir
         c.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
         _audit(c, admin, "set_status", "user", user_id, status)
     return {"ok": True}
+
+
+# ---------- complaints / maintenance ----------
+
+@app.post("/api/complaints")
+def submit_complaint(body: ComplaintIn, user=Depends(require_ready)):
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO complaints (user_id, title, description, category, location_id) VALUES (?,?,?,?,?)",
+            (user["id"], body.title.strip(), (body.description or "").strip() or None, body.category, body.location_id),
+        )
+        row = c.execute("SELECT * FROM complaints WHERE id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "submit", "complaint", cur.lastrowid, body.title.strip())
+    return dict(row)
+
+
+@app.get("/api/complaints")
+def list_complaints(user=Depends(require_ready)):
+    is_admin = user["role"] in ("dept_admin", "super_admin", "campus_editor")
+    with conn() as c:
+        if is_admin:
+            rows = c.execute("SELECT c.*, u.name AS author, l.name AS location_name FROM complaints c JOIN users u ON u.id=c.user_id LEFT JOIN locations l ON l.id=c.location_id ORDER BY c.id DESC").fetchall()
+        else:
+            rows = c.execute("SELECT c.*, u.name AS author, l.name AS location_name FROM complaints c JOIN users u ON u.id=c.user_id LEFT JOIN locations l ON l.id=c.location_id WHERE c.user_id = ? ORDER BY c.id DESC", (user["id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.put("/api/admin/complaints/{complaint_id}/status")
+def update_complaint_status(complaint_id: int, status: str = Query(...), note: str | None = Query(default=None), admin=Depends(require_admin)):
+    allowed = ("Submitted", "Under Review", "Assigned", "In Progress", "Resolved")
+    if status not in allowed:
+        raise HTTPException(400, "Invalid status")
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM complaints WHERE id = ?", (complaint_id,)).fetchone():
+            raise HTTPException(404, "Complaint not found")
+        c.execute("UPDATE complaints SET status = ?, updated_at = datetime('now') WHERE id = ?", (status, complaint_id))
+        _audit(c, admin, "status", "complaint", complaint_id, status)
+    return {"ok": True, "status": status}
 
 
 # ---------- campus updates (approval workflow) ----------
