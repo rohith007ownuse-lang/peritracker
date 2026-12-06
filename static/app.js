@@ -305,14 +305,14 @@ function renderMap() {
       <div class="muted small" style="margin-bottom:6px">PERI Institute of Technology campus map. Locations are editable by admins.</div>
       <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh;overflow:hidden">
         <img src="/static/campus-map.jpg" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
-        <svg id="map" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg>
-        <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px">
+        <svg id="map" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:all"></svg>
+        <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px;z-index:5">
           <button class="btn small" onclick="zoomIn()">+</button>
           <button class="btn small" onclick="zoomOut()">−</button>
           <button class="btn small" onclick="locateMe()">◎</button>
         </div>
+        <div id="mapDetail" style="display:none;position:absolute;left:8px;right:8px;bottom:8px;z-index:6;max-height:45%;overflow:auto"></div>
       </div>
-      <div id="mapDetail" style="display:none;margin-top:8px"></div>
     </main>
     ${renderBottomNav("map")}
   `;
@@ -829,7 +829,7 @@ async function renderMapSVG() {
   const visibleIds = new Set(visibleLocs.map(l => l.id));
   // Invisible hotspots keep building detail reachable without drawing over the image
   const hotspots = visibleLocs.map(l => `
-    <rect class="hotspot" data-id="${l.id}" data-name="${l.name}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="transparent" style="cursor:pointer;pointer-events:all" />`).join("");
+    <rect class="hotspot" data-id="${l.id}" data-name="${l.name}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="rgba(225,6,19,0.05)" style="cursor:pointer;pointer-events:all" onclick="showMapDetail('${l.id}','${l.name.replace(/'/g,"\\'")}')" />`).join("");
   // faculty pins overlaid on the image
   const pins = facs.map(f => {
     const lr = f.last_report || {};
@@ -837,10 +837,10 @@ async function renderMapSVG() {
     if (!loc || !visibleIds.has(loc.id)) return "";
     const cx = loc.x + loc.w/2;
     const cy = loc.y + loc.h/2;
-    return `<g class="pin" data-faculty="${f.id}" style="pointer-events:all;cursor:pointer"><circle cx="${cx}" cy="${cy}" r="11" fill="var(--accent)" stroke="#fff" stroke-width="2" /><text x="${cx}" y="${cy+4}" class="pinc" text-anchor="middle" font-size="10" fill="#fff">${f.id}</text></g>`;
+    return `<g class="pin" data-faculty="${f.id}" style="pointer-events:all;cursor:pointer" onclick="event.stopPropagation();showFacultyProfile(${f.id})"><circle cx="${cx}" cy="${cy}" r="11" fill="var(--accent)" stroke="#fff" stroke-width="2" /><text x="${cx}" y="${cy+4}" class="pinc" text-anchor="middle" font-size="10" fill="#fff">${f.id}</text></g>`;
   }).join("");
   map.innerHTML = `
-    <svg viewBox="0 0 900 1200" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;background:transparent;pointer-events:none;">
+    <svg viewBox="0 0 900 1200" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;background:transparent;pointer-events:all;">
       <g style="pointer-events:all">
         ${hotspots}
         ${pins}

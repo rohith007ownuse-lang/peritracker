@@ -3,7 +3,7 @@ const PRECACHE_URLS = [
   "/static/style.css",
   "/static/app.js",
   "/static/index.html",
-  "/static/images/spider-icon.png",
+  "/static/images/spider-icon.jpg",
 ];
 
 self.addEventListener("install", (event) => {
