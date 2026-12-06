@@ -245,11 +245,11 @@ function renderHome() {
       <div style="display:flex;align-items:center;gap:10px">
         <div style="width:40px;height:40px;border-radius:50%;background:var(--card2);overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="avatar"/></div>
         <div>
-          <div style="font-weight:700">Hello, ${name}!</div>
+          <div style="font-weight:700">Hello, ${name}! 🔥</div>
           <div style="color:var(--muted);font-size:.85rem">${dept} • ${year}</div>
         </div>
       </div>
-      <div style="font-size:1.3rem">🔔</div>
+      <div style="position:relative;font-size:1.3rem">🔔<span style="position:absolute;top:-6px;right:-6px;background:var(--accent);color:#fff;font-size:.6rem;font-weight:700;border-radius:50%;width:16px;height:16px;display:flex;align-items:center;justify-content:center">3</span></div>
     </div>
     <main>
       <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
@@ -416,7 +416,7 @@ function renderFacultyProfile(fac) {
       <section class="card" style="padding:14px;margin-top:12px">
         <div style="font-weight:700;margin-bottom:8px">Current Location</div>
         <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}</div>
-        <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
+        <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last Updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
         <button class="btn ghost small" style="width:100%;margin-top:8px">View on Campus Map</button>
       </section>
       <section class="card" style="padding:14px;margin-top:12px">
@@ -564,22 +564,22 @@ function renderProfile() {
     <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">My Profile</span></div><span style="font-size:1.2rem">✏️</span></div>
     <main style="padding:8px">
       <section style="text-align:center;padding:16px 0">
-        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden;border:2px solid var(--accent)"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
         <h1 style="margin:0;font-size:1.25rem">${name}</h1>
         <p style="color:var(--muted);margin:4px 0;font-size:.85rem">Reg. No: ${reg}</p>
         <p style="color:var(--muted);margin:0;font-size:.85rem">${dept} • ${year}</p>
       </section>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
-        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">🏆</div><div id="profileCredits" style="font-size:1.2rem;font-weight:700">${state.credits || 0}</div><div style="color:var(--muted);font-size:.8rem">Credits</div></div>
-        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">🪙</div><div id="profileTokens" style="font-size:1.2rem;font-weight:700">${state.tokens || 0}</div><div style="color:var(--muted);font-size:.8rem">Tokens</div></div>
-        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px">📋</div><div id="profileReports" style="font-size:1.2rem;font-weight:700">${(state._pointsData && state._pointsData.stats && state._pointsData.stats.reports) || 0}</div><div style="color:var(--muted);font-size:.8rem">Reports</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px;color:var(--gold)">🏆</div><div id="profileCredits" style="font-size:1.2rem;font-weight:700">${state.credits || 0}</div><div style="color:var(--muted);font-size:.8rem">Credits</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px;color:var(--gold)">🪙</div><div id="profileTokens" style="font-size:1.2rem;font-weight:700">${state.tokens || 0}</div><div style="color:var(--muted);font-size:.8rem">Tokens</div></div>
+        <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;margin-bottom:4px;color:var(--accent)">📄</div><div id="profileReports" style="font-size:1.2rem;font-weight:700">${(state._pointsData && state._pointsData.stats && state._pointsData.stats.reports) || 0}</div><div style="color:var(--muted);font-size:.8rem">Reports</div></div>
       </div>
       <section class="card" style="padding:0;overflow:hidden">
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>📁</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>🎁</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span>ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">📍</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">🎗️</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
       </section>
       <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
@@ -712,36 +712,31 @@ function loadHomeData() {
     // feature grid
     const grid = $("#featureGrid");
     if (grid) {
+      grid.style.gridTemplateColumns = "1fr 1fr";
       grid.innerHTML = `
-        <div class="card" onclick="navigate('map')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">🗺️</div>
-          <h3>Campus Map</h3>
-          <p>Navigate the campus and see faculty locations</p>
+        <div class="card" onclick="navigate('map')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🗺️</div>
+          <div><div style="font-weight:700;font-size:.95rem">Campus Map</div><div style="color:var(--muted);font-size:.8rem">Navigate Campus</div></div>
         </div>
-        <div class="card" onclick="navigate('report')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">✍️</div>
-          <h3>Report Location</h3>
-          <p>Submit a faculty sighting</p>
+        <div class="card" onclick="navigate('facultyDir')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">👥</div>
+          <div><div style="font-weight:700;font-size:.95rem">Find Faculty</div><div style="color:var(--muted);font-size:.8rem">Locate & Contact</div></div>
         </div>
-        <div class="card" onclick="navigate('rewards')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">💰</div>
-          <h3>My Rewards</h3>
-          <p>Check your Spider Credits & Tokens</p>
+        <div class="card" onclick="navigate('report')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📍</div>
+          <div><div style="font-weight:700;font-size:.95rem">Report Location</div><div style="color:var(--muted);font-size:.8rem">Update Faculty Location</div></div>
         </div>
-        <div class="card" onclick="navigate('leaderboard')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">🏅</div>
-          <h3>Leaderboard</h3>
-          <p>See top contributors</p>
+        <div class="card" onclick="navigate('rewards')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🎁</div>
+          <div><div style="font-weight:700;font-size:.95rem">My Rewards</div><div style="color:var(--muted);font-size:.8rem">Credits & Tokens</div></div>
         </div>
-        <div class="card" onclick="navigate('facultyDir')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">👥</div>
-          <h3>Faculty Directory</h3>
-          <p>Search and contact faculty</p>
+        <div class="card" onclick="navigate('leaderboard')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🏆</div>
+          <div><div style="font-weight:700;font-size:.95rem">Leaderboard</div><div style="color:var(--muted);font-size:.8rem">Top Contributors</div></div>
         </div>
-        <div class="card" onclick="navigate('announcements')" style="cursor:pointer">
-          <div style="font-size:2rem;margin-bottom:4px">📢</div>
-          <h3>Announcements</h3>
-          <p>College updates</p>
+        <div class="card" onclick="navigate('announcements')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🔔</div>
+          <div><div style="font-weight:700;font-size:.95rem">Announcements</div><div style="color:var(--muted);font-size:.8rem">College Updates</div></div>
         </div>
       `;
     }
