@@ -258,6 +258,10 @@ function renderHome() {
     </div>
     <main>
       <div id="homeBanner"></div>
+      <div style="margin-bottom:10px;display:flex;gap:6px">
+        <input id="homeSearch" placeholder="Search campus (buildings, rooms, faculty, depts…)" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" oninput="debounceSearch()" />
+      </div>
+      <div id="homeSearchResults" style="margin-bottom:10px"></div>
       <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
         <div style="font-size:32px">🕷️</div>
         <div>
@@ -374,6 +378,7 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('faculty')">Faculty</button>
         <button class="btn small" onclick="switchAdminTab('departments')">Departments</button>
         <button class="btn small" onclick="switchAdminTab('announcements')">Announcements</button>
+        <button class="btn small" onclick="switchAdminTab('buildings')">Buildings</button>
         <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
         <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
         <button class="btn small" onclick="navigate('mapEditor')">Locations (map)</button>
@@ -391,6 +396,7 @@ async function switchAdminTab(tab) {
   if (tab === "faculty") await renderAdminFaculty(body);
   else if (tab === "departments") await renderAdminDepartments(body);
   else if (tab === "announcements") await renderAdminAnnouncements(body);
+  else if (tab === "buildings") await renderAdminBuildings(body);
   else if (tab === "users") await renderAdminUsers(body);
   else if (tab === "audit") await renderAdminAudit(body);
 }
@@ -687,6 +693,68 @@ async function reviewCampusUpdate(id, status) {
     await api("/api/campus-updates/" + id + "/review?status=" + status, { method: "POST" });
     toast(status);
     await loadCampusUpdates('pending');
+  } catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminBuildings(body) {
+  let buildings = [], locs = [];
+  try { buildings = await api("/api/buildings"); } catch (e) { buildings = []; }
+  try { locs = await api("/api/locations"); } catch (e) { locs = []; }
+  const locOpts = `<option value="">— none —</option>` + locs.map(l => `<option value="${l.id}">${l.name}</option>`).join("");
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Add Building</h3>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
+      <input id="abName" placeholder="Name" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abShort" placeholder="Short code" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <textarea id="abDesc" placeholder="Description" rows="2" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
+      <input id="abFloors" placeholder="Floors (e.g. Ground,1,2,3)" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abDepts" placeholder="Departments" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abLabs" placeholder="Labs" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abRooms" placeholder="Classrooms" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abFac" placeholder="Facilities" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <input id="abImg" placeholder="Image URL" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+      <select id="abLoc" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">${locOpts}</select>
+      <button class="btn small" onclick="addAdminBuilding()">Add</button>
+    </div>
+    <h3 style="margin:0 0 8px">Buildings</h3>
+    <div id="abList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#abList");
+  list.innerHTML = buildings.map(b => `
+    <div class="card" style="padding:10px;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <b>${b.name}</b> <span class="muted small">${b.short || ''}</span>
+        <span style="flex:1"></span>
+        <button class="btn ghost small" style="color:#ef4444" onclick="deleteAdminBuilding(${b.id})">Delete</button>
+      </div>
+      ${b.description ? `<p class="muted small" style="margin:4px 0">${b.description}</p>` : ''}
+    </div>
+  `).join("") || "<p class='muted'>No buildings.</p>";
+}
+async function addAdminBuilding() {
+  try {
+    await api("/api/admin/buildings", { method: "POST", body: JSON.stringify({
+      name: $("#abName").value.trim(),
+      short: $("#abShort").value.trim() || null,
+      description: $("#abDesc").value.trim() || null,
+      floors: $("#abFloors").value.trim() || null,
+      departments: $("#abDepts").value.trim() || null,
+      labs: $("#abLabs").value.trim() || null,
+      classrooms: $("#abRooms").value.trim() || null,
+      facilities: $("#abFac").value.trim() || null,
+      image_url: $("#abImg").value.trim() || null,
+      location_id: $("#abLoc").value ? Number($("#abLoc").value) : null,
+    })});
+    toast("Building added");
+    await renderAdminBuildings($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function deleteAdminBuilding(id) {
+  if (!confirm("Delete this building?")) return;
+  try {
+    await api("/api/admin/buildings/" + id, { method: "DELETE" });
+    toast("Deleted");
+    await renderAdminBuildings($("#adminBody"));
   } catch (e) { toast("Failed: " + e.message); }
 }
 
@@ -1248,6 +1316,27 @@ async function handleRegister(e) {
 }
 
 /* ── HOME DATA ──────────────────────────────────────────────────────── */
+let _searchTimer = null;
+function debounceSearch() {
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(doCampusSearch, 300);
+}
+async function doCampusSearch() {
+  const q = $("#homeSearch")?.value.trim();
+  const box = $("#homeSearchResults");
+  if (!box) return;
+  if (!q) { box.innerHTML = ""; return; }
+  try {
+    const d = await api("/api/search?q=" + encodeURIComponent(q));
+    const res = d.results || [];
+    box.innerHTML = res.length ? res.map(r => `
+      <div class="card" style="padding:8px;margin-bottom:4px;font-size:.85rem">
+        <b>${r.title}</b> <span class="muted small">${r.type}</span>
+        <div class="muted small">${r.subtitle || ''}</div>
+      </div>`).join("") : "<p class='muted small'>No results.</p>";
+  } catch (e) { box.innerHTML = ""; }
+}
+
 function loadHomeData() {
   // fetch faculty nearby, reports, etc.
   Promise.allSettled([

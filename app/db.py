@@ -233,6 +233,23 @@ CREATE TABLE IF NOT EXISTS campus_updates (
     FOREIGN KEY (reviewer_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_campus_updates_status ON campus_updates(status);
+
+CREATE TABLE IF NOT EXISTS buildings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    short TEXT,
+    description TEXT,
+    floors TEXT,
+    departments TEXT,
+    labs TEXT,
+    classrooms TEXT,
+    facilities TEXT,
+    image_url TEXT,
+    location_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (location_id) REFERENCES locations(id)
+);
+CREATE INDEX IF NOT EXISTS idx_buildings_name ON buildings(name);
 """
 
 DEPARTMENTS = [

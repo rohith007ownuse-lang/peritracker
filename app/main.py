@@ -1099,6 +1099,19 @@ def reply_help_ticket(ht_id: int, body: ReplyIn, admin=Depends(require_admin)):
 
 # ---------- announcements (Spider Connect / campus notices) ----------
 
+class BuildingIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    short: str | None = Field(default=None, max_length=40)
+    description: str | None = Field(default=None, max_length=2000)
+    floors: str | None = Field(default=None, max_length=2000)
+    departments: str | None = Field(default=None, max_length=2000)
+    labs: str | None = Field(default=None, max_length=2000)
+    classrooms: str | None = Field(default=None, max_length=2000)
+    facilities: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=500)
+    location_id: int | None = Field(default=None, ge=1)
+
+
 class CampusUpdateIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     body: str | None = Field(default=None, max_length=1000)
@@ -1162,6 +1175,88 @@ def delete_announcement(aid: int, user=Depends(require_admin)):
             raise HTTPException(404, "Announcement not found")
         _audit(c, user, "delete", "announcement", aid, None)
     return {"ok": True}
+
+
+# ---------- buildings (Spider Campus) ----------
+
+@app.get("/api/buildings")
+def list_buildings():
+    with conn() as c:
+        rows = c.execute("SELECT * FROM buildings ORDER BY name").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/buildings/{building_id}")
+def get_building(building_id: int):
+    with conn() as c:
+        row = c.execute("SELECT * FROM buildings WHERE id = ?", (building_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Building not found")
+        return dict(row)
+
+
+@app.post("/api/admin/buildings")
+def create_building(body: BuildingIn, user=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute(
+            """INSERT INTO buildings (name, short, description, floors, departments, labs, classrooms, facilities, image_url, location_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (body.name.strip(), (body.short or "").strip() or None, (body.description or "").strip() or None,
+             body.floors, body.departments, body.labs, body.classrooms, body.facilities,
+             (body.image_url or "").strip() or None, body.location_id),
+        )
+        row = c.execute("SELECT * FROM buildings WHERE id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "building", cur.lastrowid, body.name.strip())
+    return dict(row)
+
+
+@app.put("/api/admin/buildings/{building_id}")
+def update_building(building_id: int, body: BuildingIn, user=Depends(require_admin)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM buildings WHERE id = ?", (building_id,)).fetchone():
+            raise HTTPException(404, "Building not found")
+        c.execute(
+            """UPDATE buildings SET name=?, short=?, description=?, floors=?, departments=?, labs=?, classrooms=?, facilities=?, image_url=?, location_id=? WHERE id=?""",
+            (body.name.strip(), (body.short or "").strip() or None, (body.description or "").strip() or None,
+             body.floors, body.departments, body.labs, body.classrooms, body.facilities,
+             (body.image_url or "").strip() or None, body.location_id, building_id),
+        )
+        row = c.execute("SELECT * FROM buildings WHERE id = ?", (building_id,)).fetchone()
+        _audit(c, user, "update", "building", building_id, body.name.strip())
+    return dict(row)
+
+
+@app.delete("/api/admin/buildings/{building_id}")
+def delete_building(building_id: int, user=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("DELETE FROM buildings WHERE id = ?", (building_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Building not found")
+        _audit(c, user, "delete", "building", building_id, None)
+    return {"ok": True}
+
+
+# ---------- campus search ----------
+
+@app.get("/api/search")
+def campus_search(q: str = Query(default="", max_length=80)):
+    term = q.strip()
+    if not term:
+        return {"results": []}
+    like = f"%{term}%"
+    results = []
+    with conn() as c:
+        for r in c.execute("SELECT id, name, short, description FROM buildings WHERE name LIKE ? OR short LIKE ? OR description LIKE ? LIMIT 10", (like, like, like)):
+            results.append({"type": "building", "id": r["id"], "title": r["name"], "subtitle": r["short"] or r["description"] or ""})
+        for r in c.execute("SELECT id, name, kind, building FROM locations WHERE name LIKE ? OR building LIKE ? LIMIT 10", (like, like)):
+            results.append({"type": "location", "id": r["id"], "title": r["name"], "subtitle": r["building"] or r["kind"] or ""})
+        for r in c.execute("SELECT id, name, designation, specialization FROM faculty WHERE name LIKE ? OR designation LIKE ? OR specialization LIKE ? LIMIT 10", (like, like, like)):
+            results.append({"type": "faculty", "id": r["id"], "title": r["name"], "subtitle": r["designation"] or r["specialization"] or ""})
+        for r in c.execute("SELECT id, name, short FROM departments WHERE name LIKE ? OR short LIKE ? LIMIT 10", (like, like)):
+            results.append({"type": "department", "id": r["id"], "title": r["name"], "subtitle": r["short"] or ""})
+        for r in c.execute("SELECT id, title, body FROM announcements WHERE title LIKE ? OR body LIKE ? LIMIT 10", (like, like)):
+            results.append({"type": "announcement", "id": r["id"], "title": r["title"], "subtitle": (r["body"] or "")[:80]})
+    return {"results": results}
 
 
 # ---------- campus updates (approval workflow) ----------
