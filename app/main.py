@@ -565,7 +565,7 @@ class LocationIn(BaseModel):
 
 
 @app.post("/api/admin/locations")
-def add_location(body: LocationIn, admin=Depends(require_admin)):
+def add_location(body: LocationIn, user=Depends(require_ready)):
     with conn() as c:
         if body.x + body.w > 931 or body.y + body.h > 1186:
             raise HTTPException(400, "Location must fit inside the 931x1186 map canvas")
@@ -579,7 +579,7 @@ def add_location(body: LocationIn, admin=Depends(require_admin)):
 
 
 @app.put("/api/admin/locations/{location_id}")
-def update_location(location_id: int, body: LocationIn, admin=Depends(require_admin)):
+def update_location(location_id: int, body: LocationIn, user=Depends(require_ready)):
     with conn() as c:
         if not c.execute("SELECT 1 FROM locations WHERE id = ?", (location_id,)).fetchone():
             raise HTTPException(404, "Location not found")
@@ -596,7 +596,7 @@ def update_location(location_id: int, body: LocationIn, admin=Depends(require_ad
 
 
 @app.delete("/api/admin/locations/{location_id}")
-def delete_location(location_id: int, admin=Depends(require_admin)):
+def delete_location(location_id: int, user=Depends(require_ready)):
     with conn() as c:
         cur = c.execute("DELETE FROM locations WHERE id = ?", (location_id,))
         if cur.rowcount == 0:
