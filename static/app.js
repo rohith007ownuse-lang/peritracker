@@ -312,10 +312,50 @@ function renderMap() {
           <button class="btn small" onclick="locateMe()">◎</button>
         </div>
       </div>
+      <div id="mapDetail" style="display:none;margin-top:8px"></div>
     </main>
     ${renderBottomNav("map")}
   `;
   renderMapSVG();
+}
+async function showMapDetail(id, name) {
+  const detail = $("#mapDetail");
+  if (!detail) return;
+  detail.style.display = "";
+  detail.innerHTML = "<p class='muted'>Loading...</p>";
+  let facs = [];
+  try { facs = await api("/api/faculty"); } catch (e) { facs = []; }
+  const here = facs.filter(f => (f.last_report || {}).location_id == id);
+  const facultyHtml = here.length
+    ? here.map(f => `<div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer" onclick="showFacultyProfile(${f.id})"><span>${f.name} <span style='color:var(--muted);font-size:.8rem'>${f.designation} · ${f.department}</span></span><span style="color:var(--muted)">›</span></div>`).join("")
+    : "<p class='muted'>No faculty currently reported at this location.</p>";
+  detail.innerHTML = `
+    <div class="card" style="padding:14px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <div style="width:36px;height:36px;border-radius:8px;background:var(--accent);display:flex;align-items:center;justify-content:center">🏢</div>
+        <div>
+          <div style="font-weight:700">${name}</div>
+          <div style="color:var(--muted);font-size:.85rem">Campus location</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin:10px 0">
+        <div class="tab active" onclick="switchMapTab(this,'dept')">Departments</div>
+        <div class="tab" onclick="switchMapTab(this,'fac')">Faculty</div>
+        <div class="tab" onclick="switchMapTab(this,'facil')">Facilities</div>
+      </div>
+      <div id="mapDetailBody">
+        <div id="mapTab-dept"><ul style="margin:4px 0 0;padding:0;color:var(--muted)"><li>Principal Office</li><li>Registrar Office</li><li>Academic Section</li></ul></div>
+        <div id="mapTab-fac" style="display:none">${facultyHtml}</div>
+        <div id="mapTab-facil" style="display:none"><p class='muted'>No facilities listed.</p></div>
+      </div>
+      <button class="btn" style="width:100%;margin-top:12px" onclick="navigate('map')">Navigate on Map →</button>
+    </div>
+  `;
+}
+function switchMapTab(el, tab) {
+  document.querySelectorAll("#mapDetail .tab").forEach(t => t.classList.remove("active"));
+  el.classList.add("active");
+  ["dept","fac","facil"].forEach(t => { const e = $("#mapTab-" + t); if (e) e.style.display = (t === tab) ? "" : "none"; });
 }
 // Screen 6: Building page
 function showBuilding(building) {
@@ -808,10 +848,10 @@ async function renderMapSVG() {
     </svg>`;
   // Re-bind click handlers (hotspots + pins)
   document.querySelectorAll("#map .hotspot").forEach(g => {
-    g.addEventListener("click", () => {
+    g.addEventListener("click", async () => {
       const id = g.getAttribute("data-id");
       const name = g.getAttribute("data-name");
-      showBuilding({ id: id, name: name, desc: `${name} - campus location` });
+      await showMapDetail(id, name);
     });
   });
   document.querySelectorAll("#map .pin").forEach(p => {
