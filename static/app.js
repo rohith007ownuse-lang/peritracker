@@ -303,8 +303,9 @@ function renderMap() {
         <div class="chip" data-cat="sports" onclick="setMapFilter('sports')">Sports</div>
       </div>
       <div class="muted small" style="margin-bottom:6px">PERI Institute of Technology campus map. Locations are editable by admins.</div>
-      <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh">
-        <svg id="map" style="width:100%;height:100%"></svg>
+      <div id="mapCanvas" class="mapwrap" style="position:relative;height:60vh;overflow:hidden">
+        <img src="/static/campus-map.png" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
+        <svg id="map" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg>
         <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px">
           <button class="btn small" onclick="zoomIn()">+</button>
           <button class="btn small" onclick="zoomOut()">−</button>
@@ -789,30 +790,29 @@ async function renderMapSVG() {
   try { facs = await api("/api/faculty"); } catch (e) { facs = []; }
   const filter = state.mapFilter || "all";
   const visibleLocs = filter === "all" ? locs : locs.filter(l => locCategory(l) === filter);
-  const kindClass = (k) => (k === "lab" ? "lab" : k === "facility" ? "facility" : "building");
-  const buildingEls = visibleLocs.map(l => `
-    <g class="bld ${kindClass(l.kind)}" data-id="${l.id}" data-name="${l.name}" data-cat="${locCategory(l)}">
-      <rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="8" />
-      <text x="${l.x + l.w/2}" y="${l.y + l.h/2}" text-anchor="middle" dominant-baseline="middle" font-size="11">${l.name}</text>
-    </g>`).join("");
-  // faculty pins: place at center of their last_report location (only if location visible)
   const locById = new Map(locs.map(l => [l.id, l]));
   const visibleIds = new Set(visibleLocs.map(l => l.id));
+  // Invisible hotspots keep building detail reachable without drawing over the image
+  const hotspots = visibleLocs.map(l => `
+    <rect class="hotspot" data-id="${l.id}" data-name="${l.name}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="transparent" style="cursor:pointer;pointer-events:all" />`).join("");
+  // faculty pins overlaid on the image
   const pins = facs.map(f => {
     const lr = f.last_report || {};
     const loc = locById.get(lr.location_id);
     if (!loc || !visibleIds.has(loc.id)) return "";
     const cx = loc.x + loc.w/2;
     const cy = loc.y + loc.h/2;
-    return `<g class="pin" data-faculty="${f.id}"><circle cx="${cx}" cy="${cy}" r="9" /><text x="${cx}" y="${cy+3}" class="pinc" text-anchor="middle" font-size="9">${f.id}</text></g>`;
+    return `<g class="pin" data-faculty="${f.id}" style="pointer-events:all;cursor:pointer"><circle cx="${cx}" cy="${cy}" r="11" fill="var(--accent)" stroke="#fff" stroke-width="2" /><text x="${cx}" y="${cy+4}" class="pinc" text-anchor="middle" font-size="10" fill="#fff">${f.id}</text></g>`;
   }).join("");
   map.innerHTML = `
-    <svg width="100%" height="500" viewBox="0 0 900 1200" style="background:var(--bg);">
-      <rect x="10" y="10" width="880" height="1180" fill="none" stroke="var(--line)" stroke-width="1" rx="12"/>
-      ${buildingEls}
-      ${pins}
+    <svg viewBox="0 0 900 1200" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;background:transparent;pointer-events:none;">
+      <g style="pointer-events:all">
+        ${hotspots}
+        ${pins}
+      </g>
     </svg>`;
-  document.querySelectorAll("#map .bld").forEach(g => {
+  // Re-bind click handlers (hotspots + pins)
+  document.querySelectorAll("#map .hotspot").forEach(g => {
     g.addEventListener("click", () => {
       const id = g.getAttribute("data-id");
       const name = g.getAttribute("data-name");
