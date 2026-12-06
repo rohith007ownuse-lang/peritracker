@@ -558,17 +558,17 @@ class LocationIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     kind: str = Field(default="building", pattern="^(building|lab|facility)$")
     building: str | None = Field(default=None, max_length=80)
-    x: float = Field(ge=0, le=1000)
-    y: float = Field(ge=0, le=640)
-    w: float = Field(gt=10, le=1000)
-    h: float = Field(gt=10, le=640)
+    x: float = Field(ge=0, le=931)
+    y: float = Field(ge=0, le=1186)
+    w: float = Field(gt=5, le=931)
+    h: float = Field(gt=5, le=1186)
 
 
 @app.post("/api/admin/locations")
 def add_location(body: LocationIn, admin=Depends(require_admin)):
     with conn() as c:
-        if body.x + body.w > 1000 or body.y + body.h > 640:
-            raise HTTPException(400, "Location must fit inside the 1000x640 map canvas")
+        if body.x + body.w > 931 or body.y + body.h > 1186:
+            raise HTTPException(400, "Location must fit inside the 931x1186 map canvas")
         cur = c.execute(
             "INSERT INTO locations (name, kind, building, x, y, w, h) VALUES (?,?,?,?,?,?,?)",
             (body.name.strip(), body.kind, (body.building or "").strip() or None,
@@ -576,6 +576,32 @@ def add_location(body: LocationIn, admin=Depends(require_admin)):
         )
         row = c.execute("SELECT * FROM locations WHERE id = ?", (cur.lastrowid,)).fetchone()
     return dict(row)
+
+
+@app.put("/api/admin/locations/{location_id}")
+def update_location(location_id: int, body: LocationIn, admin=Depends(require_admin)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM locations WHERE id = ?", (location_id,)).fetchone():
+            raise HTTPException(404, "Location not found")
+        if body.x + body.w > 931 or body.y + body.h > 1186:
+            raise HTTPException(400, "Location must fit inside the 931x1186 map canvas")
+        c.execute(
+            """UPDATE locations SET name = ?, kind = ?, building = ?, x = ?, y = ?, w = ?, h = ?
+               WHERE id = ?""",
+            (body.name.strip(), body.kind, (body.building or "").strip() or None,
+             body.x, body.y, body.w, body.h, location_id),
+        )
+        row = c.execute("SELECT * FROM locations WHERE id = ?", (location_id,)).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/admin/locations/{location_id}")
+def delete_location(location_id: int, admin=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Location not found")
+    return {"ok": True}
 
 
 class FacultyAccountIn(BaseModel):

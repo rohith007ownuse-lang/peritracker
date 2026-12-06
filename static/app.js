@@ -128,6 +128,7 @@ function renderScreen(screen) {
     case "leaderboard": renderLeaderboard(); break;
     case "profile": renderProfile(); break;
     case "announcements": renderAnnouncements(); break;
+    case "mapEditor": renderMapEditor(); break;
     default: renderLogin();
   }
 }
@@ -356,6 +357,105 @@ function switchMapTab(el, tab) {
   document.querySelectorAll("#mapDetail .tab").forEach(t => t.classList.remove("active"));
   el.classList.add("active");
   ["dept","fac","facil"].forEach(t => { const e = $("#mapTab-" + t); if (e) e.style.display = (t === tab) ? "" : "none"; });
+}
+async function renderMapEditor() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Map Editor (Admin)</span></div></div>
+    <main style="padding:12px">
+      <p class="muted small">Drag rectangles to move, drag the red handle to resize. Click Save to persist.</p>
+      <div id="medCanvas" style="position:relative;height:70vh;overflow:hidden;border:1px solid var(--line);border-radius:8px">
+        <img src="/static/campus-map.jpg" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
+        <svg id="medSvg" viewBox="0 0 931 1186" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:all"></svg>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn" onclick="saveMapEditor()">Save All</button>
+        <button class="btn join" onclick="navigate('map')">Done</button>
+      </div>
+      <p id="medStatus" class="muted small" style="margin-top:8px"></p>
+    </main>
+  `;
+  renderBottomNav("map");
+  await loadMapEditor();
+}
+
+let _medLocs = [];
+async function loadMapEditor() {
+  try { _medLocs = await api("/api/locations"); } catch (e) { _medLocs = []; }
+  drawMapEditor();
+}
+function _svgPoint(svg, evt) {
+  const pt = svg.createSVGPoint();
+  pt.x = evt.clientX; pt.y = evt.clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  const p = pt.matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
+function drawMapEditor() {
+  const svg = $("#medSvg");
+  if (!svg) return;
+  svg.innerHTML = _medLocs.map(l => `
+    <g data-id="${l.id}" style="cursor:move">
+      <rect class="med-rect" data-id="${l.id}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="rgba(225,6,19,0.15)" stroke="#FF2E3A" stroke-width="2" />
+      <text x="${l.x+4}" y="${l.y+14}" font-size="12" fill="#fff" style="pointer-events:none">${l.name}</text>
+      <circle class="med-handle" data-id="${l.id}" cx="${l.x+l.w}" cy="${l.y+l.h}" r="6" fill="#F5B301" style="cursor:nwse-resize" />
+    </g>
+  `).join("");
+  // bind drag
+  svg.querySelectorAll(".med-rect").forEach(rect => {
+    rect.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const id = Number(rect.getAttribute("data-id"));
+      const loc = _medLocs.find(l => l.id === id);
+      if (!loc) return;
+      const start = _svgPoint(svg, e);
+      const orig = { x: loc.x, y: loc.y };
+      const onMove = (ev) => {
+        const p = _svgPoint(svg, ev);
+        loc.x = Math.max(0, Math.min(931 - loc.w, orig.x + (p.x - start.x)));
+        loc.y = Math.max(0, Math.min(1186 - loc.h, orig.y + (p.y - start.y)));
+        drawMapEditor();
+      };
+      const onUp = () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  });
+  svg.querySelectorAll(".med-handle").forEach(h => {
+    h.addEventListener("mousedown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const id = Number(h.getAttribute("data-id"));
+      const loc = _medLocs.find(l => l.id === id);
+      if (!loc) return;
+      const start = _svgPoint(svg, e);
+      const orig = { w: loc.w, h: loc.h };
+      const onMove = (ev) => {
+        const p = _svgPoint(svg, ev);
+        loc.w = Math.max(10, Math.min(931 - loc.x, orig.w + (p.x - start.x)));
+        loc.h = Math.max(10, Math.min(1186 - loc.y, orig.h + (p.y - start.y)));
+        drawMapEditor();
+      };
+      const onUp = () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  });
+}
+async function saveMapEditor() {
+  const status = $("#medStatus");
+  status.textContent = "Saving...";
+  try {
+    for (const loc of _medLocs) {
+      await api("/api/admin/locations/" + loc.id, { method: "PUT", body: JSON.stringify({
+        name: loc.name, kind: loc.kind, building: loc.building,
+        x: loc.x, y: loc.y, w: loc.w, h: loc.h,
+      }) });
+    }
+    status.textContent = "Saved " + _medLocs.length + " locations.";
+  } catch (e) {
+    status.textContent = "Save failed: " + e.message;
+  }
 }
 // Screen 6: Building page
 function showBuilding(building) {
@@ -621,6 +721,7 @@ function renderProfile() {
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
       </section>
+      ${ (state.user && (state.user.role === 'admin' || state.user.role === 'super_admin')) ? `<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('mapEditor')"><span style="color:var(--accent)">🗺️</span><span style="flex:1">Edit Campus Map (hotspots)</span><span style="color:var(--muted)">›</span></div>` : "" }
       <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
     ${renderBottomNav("profile")}
