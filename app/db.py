@@ -216,6 +216,23 @@ CREATE TABLE IF NOT EXISTS audit_log (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+
+CREATE TABLE IF NOT EXISTS campus_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    entity TEXT NOT NULL DEFAULT 'campus',
+    entity_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reviewer_id INTEGER,
+    review_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    reviewed_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (reviewer_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_campus_updates_status ON campus_updates(status);
 """
 
 DEPARTMENTS = [

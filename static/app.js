@@ -131,6 +131,7 @@ function renderScreen(screen) {
     case "announcements": renderAnnouncements(); break;
     case "mapEditor": renderMapEditor(); break;
     case "adminPanel": renderAdminPanel(); break;
+    case "campusUpdates": renderCampusUpdates(); break;
     default: renderLogin();
   }
 }
@@ -616,6 +617,77 @@ async function renderAdminAudit(body) {
       <div class="muted small">${l.created_at}${l.details ? ' · ' + l.details : ''}</div>
     </div>
   `).join("") || "<p class='muted'>No audit entries.</p>";
+}
+
+async function renderCampusUpdates() {
+  const app = $("#app");
+  const isEditor = isAdmin() || (state.user && state.user.role === "campus_editor");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Campus Updates</span></div></div>
+    <main style="padding:12px">
+      <section class="panel" style="margin-bottom:12px">
+        <h3 style="margin:0 0 8px">Submit an Update</h3>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <input id="cuTitle" placeholder="Title" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+          <textarea id="cuBody" placeholder="Details" rows="3" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
+          <button class="btn small" onclick="submitCampusUpdate()">Submit for Review</button>
+        </div>
+      </section>
+      <section class="panel">
+        <h3 style="margin:0 0 8px">${isEditor ? 'All Updates (review)' : 'My Updates'}</h3>
+        <div id="cuFilter" style="margin-bottom:8px">${isEditor ? `
+          <button class="btn ghost small" onclick="loadCampusUpdates('pending')">Pending</button>
+          <button class="btn ghost small" onclick="loadCampusUpdates('approved')">Approved</button>
+          <button class="btn ghost small" onclick="loadCampusUpdates('rejected')">Rejected</button>
+          <button class="btn ghost small" onclick="loadCampusUpdates()">All</button>` : ''}</div>
+        <div id="cuList"><p class="muted">Loading…</p></div>
+      </section>
+    </main>
+  `;
+  renderBottomNav("home");
+  await loadCampusUpdates(isEditor ? 'pending' : null);
+}
+async function loadCampusUpdates(status) {
+  try {
+    const url = status ? "/api/campus-updates?status=" + status : "/api/campus-updates";
+    const data = await api(url);
+    const isEditor = isAdmin() || (state.user && state.user.role === "campus_editor");
+    const list = $("#cuList");
+    list.innerHTML = (data || []).map(u => `
+      <div class="card" style="padding:10px;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b>${u.title}</b>
+          <span style="margin-left:auto;font-size:.75rem;padding:2px 6px;border-radius:4px;background:${u.status==='approved'?'var(--ok)':u.status==='rejected'?'#ef4444':'var(--gold)'};color:#000">${u.status}</span>
+        </div>
+        <p class="muted small" style="margin:4px 0">${u.body || ''}</p>
+        <div class="muted small">by ${u.author} · ${u.created_at}</div>
+        ${isEditor && u.status === 'pending' ? `
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button class="btn small" onclick="reviewCampusUpdate(${u.id},'approved')">Approve</button>
+            <button class="btn ghost small" onclick="reviewCampusUpdate(${u.id},'rejected')">Reject</button>
+          </div>` : ''}
+        ${u.review_note ? `<div class="muted small" style="margin-top:4px">Note: ${u.review_note}</div>` : ''}
+      </div>
+    `).join("") || "<p class='muted'>No updates.</p>";
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function submitCampusUpdate() {
+  try {
+    await api("/api/campus-updates", { method: "POST", body: JSON.stringify({
+      title: $("#cuTitle").value.trim(),
+      body: $("#cuBody").value.trim() || null,
+    })});
+    toast("Submitted for review");
+    $("#cuTitle").value = ""; $("#cuBody").value = "";
+    await loadCampusUpdates();
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function reviewCampusUpdate(id, status) {
+  try {
+    await api("/api/campus-updates/" + id + "/review?status=" + status, { method: "POST" });
+    toast(status);
+    await loadCampusUpdates('pending');
+  } catch (e) { toast("Failed: " + e.message); }
 }
 
 async function renderMapEditor() {
@@ -1192,6 +1264,10 @@ function loadHomeData() {
         <div class="card" onclick="navigate('map')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🗺️</div>
           <div><div style="font-weight:700;font-size:.95rem">Campus Map</div><div style="color:var(--muted);font-size:.8rem">Navigate Campus</div></div>
+        </div>
+        <div class="card" onclick="navigate('campusUpdates')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📝</div>
+          <div><div style="font-weight:700;font-size:.95rem">Campus Updates</div><div style="color:var(--muted);font-size:.8rem">Submit & review</div></div>
         </div>
         <div class="card" onclick="navigate('facultyDir')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">👥</div>

@@ -1099,6 +1099,13 @@ def reply_help_ticket(ht_id: int, body: ReplyIn, admin=Depends(require_admin)):
 
 # ---------- announcements (Spider Connect / campus notices) ----------
 
+class CampusUpdateIn(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    body: str | None = Field(default=None, max_length=1000)
+    entity: str = Field(default="campus", max_length=40)
+    entity_id: int | None = Field(default=None, ge=1)
+
+
 class AnnouncementIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     body: str | None = Field(default=None, max_length=1000)
@@ -1155,6 +1162,52 @@ def delete_announcement(aid: int, user=Depends(require_admin)):
             raise HTTPException(404, "Announcement not found")
         _audit(c, user, "delete", "announcement", aid, None)
     return {"ok": True}
+
+
+# ---------- campus updates (approval workflow) ----------
+
+@app.post("/api/campus-updates")
+def submit_campus_update(body: CampusUpdateIn, user=Depends(require_ready)):
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO campus_updates (user_id, title, body, entity, entity_id, status) VALUES (?,?,?,?,?, 'pending')",
+            (user["id"], body.title.strip(), (body.body or "").strip() or None, body.entity, body.entity_id),
+        )
+        row = c.execute("SELECT * FROM campus_updates WHERE id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "submit", "campus_update", cur.lastrowid, body.title.strip())
+    return dict(row)
+
+
+@app.get("/api/campus-updates")
+def list_campus_updates(status: str | None = Query(default=None), user=Depends(require_ready)):
+    # Students see only their own; editors/admins see all (optionally filtered)
+    is_editor = user["role"] in ("campus_editor", "dept_admin", "super_admin")
+    with conn() as c:
+        if is_editor:
+            if status:
+                rows = c.execute("SELECT cu.*, u.name AS author FROM campus_updates cu JOIN users u ON u.id=cu.user_id WHERE cu.status = ? ORDER BY cu.id DESC", (status,)).fetchall()
+            else:
+                rows = c.execute("SELECT cu.*, u.name AS author FROM campus_updates cu JOIN users u ON u.id=cu.user_id ORDER BY cu.id DESC").fetchall()
+        else:
+            rows = c.execute("SELECT cu.*, u.name AS author FROM campus_updates cu JOIN users u ON u.id=cu.user_id WHERE cu.user_id = ? ORDER BY cu.id DESC", (user["id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/campus-updates/{update_id}/review")
+def review_campus_update(update_id: int, status: str = Query(...), note: str | None = Query(default=None), user=Depends(require_ready)):
+    if user["role"] not in ("campus_editor", "dept_admin", "super_admin"):
+        raise HTTPException(403, "Editor access required")
+    if status not in ("approved", "rejected"):
+        raise HTTPException(400, "status must be approved or rejected")
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM campus_updates WHERE id = ?", (update_id,)).fetchone():
+            raise HTTPException(404, "Update not found")
+        c.execute(
+            "UPDATE campus_updates SET status = ?, reviewer_id = ?, review_note = ?, reviewed_at = datetime('now') WHERE id = ?",
+            (status, user["id"], (note or "").strip() or None, update_id),
+        )
+        _audit(c, user, status, "campus_update", update_id, note)
+    return {"ok": True, "status": status}
 
 
 # ---------- leaderboard ----------
