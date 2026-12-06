@@ -840,7 +840,7 @@ async function renderMapSVG() {
     return `<g class="pin" data-faculty="${f.id}" style="pointer-events:all;cursor:pointer" onclick="event.stopPropagation();showFacultyProfile(${f.id})"><circle cx="${cx}" cy="${cy}" r="11" fill="var(--accent)" stroke="#fff" stroke-width="2" /><text x="${cx}" y="${cy+4}" class="pinc" text-anchor="middle" font-size="10" fill="#fff">${f.id}</text></g>`;
   }).join("");
   map.innerHTML = `
-    <svg viewBox="0 0 900 1200" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;background:transparent;pointer-events:all;">
+    <svg viewBox="0 0 931 1186" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;background:transparent;pointer-events:all;">
       <g style="pointer-events:all">
         ${hotspots}
         ${pins}

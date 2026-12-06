@@ -226,11 +226,11 @@ LOCATIONS = [
     ("Delta Block", "building", "Delta Block", 60, 460, 220, 85),
     ("Canteen", "facility", "Canteen", 60, 565, 180, 75),
     ("Library", "facility", "Library", 260, 565, 200, 75),
-    ("Beta Block", "building", "Beta Block", 640, 460, 220, 85),
+    ("Beta Block", "building", "Beta Block", 400, 460, 220, 85),
     ("Volleyball Court", "facility", "Sports", 640, 355, 220, 85),
     ("Main Ground", "facility", "Sports", 480, 565, 380, 170),
     ("Basketball Court", "facility", "Sports", 390, 760, 200, 85),
-    ("Zeta Block", "building", "Zeta Block", 390, 865, 220, 85),
+    ("Zeta Block", "building", "Zeta Block", 300, 830, 220, 85),
     ("Girls Hostel", "building", "Hostel", 60, 790, 220, 110),
     ("Boys Hostel", "building", "Hostel", 640, 790, 220, 110),
     ("School", "building", "School", 300, 970, 300, 95),
@@ -382,9 +382,10 @@ def _refresh_locations(c):
     dependent reports are cleared (they referenced the old layout) and the
     locations table is rebuilt. Users and other data are preserved.
     """
-    db_names = {r[0] for r in c.execute("SELECT name FROM locations").fetchall()}
-    new_names = {loc[0] for loc in LOCATIONS}
-    if db_names == new_names:
+    db_rows = c.execute("SELECT name, x, y, w, h FROM locations").fetchall()
+    db_sig = {(r[0], r[1], r[2], r[3], r[4]) for r in db_rows}
+    new_sig = {(loc[0], loc[3], loc[4], loc[5], loc[6]) for loc in LOCATIONS}
+    if db_sig == new_sig:
         return
     c.execute("DELETE FROM reports")
     c.execute("DELETE FROM locations")
