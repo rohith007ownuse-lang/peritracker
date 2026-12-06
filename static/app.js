@@ -361,16 +361,31 @@ function switchMapTab(el, tab) {
 async function renderMapEditor() {
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Map Editor (Admin)</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Map Editor</span></div></div>
     <main style="padding:12px">
-      <p class="muted small">Drag rectangles to move, drag the red handle to resize. Click Save to persist.</p>
-      <div id="medCanvas" style="position:relative;height:70vh;overflow:hidden;border:1px solid var(--line);border-radius:8px">
-        <img src="/static/campus-map.jpg" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
-        <svg id="medSvg" viewBox="0 0 931 1186" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:all"></svg>
-      </div>
-      <div style="display:flex;gap:8px;margin-top:10px">
+      <p class="muted small">Drag rectangles to move, drag the yellow handle to resize. Add new, edit name/kind, delete. Click Save to persist.</p>
+      <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+        <button class="btn small" onclick="addMapLocation()">➕ Add Location</button>
+        <button class="btn small" onclick="deleteSelectedMapLocation()" style="background:#7f1d1d">🗑️ Delete Selected</button>
         <button class="btn" onclick="saveMapEditor()">Save All</button>
         <button class="btn join" onclick="navigate('map')">Done</button>
+      </div>
+      <div id="medProps" style="display:none;margin-bottom:8px;padding:8px;border:1px solid var(--line);border-radius:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="muted small">Name</label>
+          <input id="medName" style="flex:1;min-width:120px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+          <label class="muted small">Kind</label>
+          <select id="medKind" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
+            <option value="building">building</option>
+            <option value="lab">lab</option>
+            <option value="facility">facility</option>
+          </select>
+          <button class="btn small" onclick="applyMapProps()">Apply</button>
+        </div>
+      </div>
+      <div id="medCanvas" style="position:relative;height:60vh;overflow:hidden;border:1px solid var(--line);border-radius:8px">
+        <img src="/static/campus-map.jpg" alt="Campus Map" style="width:100%;height:100%;object-fit:contain;display:block" />
+        <svg id="medSvg" viewBox="0 0 931 1186" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:all"></svg>
       </div>
       <p id="medStatus" class="muted small" style="margin-top:8px"></p>
     </main>
@@ -380,8 +395,13 @@ async function renderMapEditor() {
 }
 
 let _medLocs = [];
+let _medDeleted = [];
+let _medSelected = null;
+let _medNextTemp = -1;
 async function loadMapEditor() {
   try { _medLocs = await api("/api/locations"); } catch (e) { _medLocs = []; }
+  _medDeleted = [];
+  _medSelected = null;
   drawMapEditor();
 }
 function _svgPoint(svg, evt) {
@@ -392,23 +412,63 @@ function _svgPoint(svg, evt) {
   const p = pt.matrixTransform(ctm.inverse());
   return { x: p.x, y: p.y };
 }
+function selectMedLoc(id) {
+  _medSelected = id;
+  const loc = _medLocs.find(l => l.id === id);
+  const props = $("#medProps");
+  if (props) props.style.display = loc ? "" : "none";
+  if (loc) {
+    const ni = $("#medName"); if (ni) ni.value = loc.name;
+    const ki = $("#medKind"); if (ki) ki.value = loc.kind;
+  }
+  drawMapEditor();
+}
+function addMapLocation() {
+  const loc = { id: _medNextTemp--, name: "New Location", kind: "building", building: null, x: 400, y: 500, w: 80, h: 60 };
+  _medLocs.push(loc);
+  selectMedLoc(loc.id);
+}
+function deleteSelectedMapLocation() {
+  if (_medSelected == null) { toast("Select a location first"); return; }
+  const idx = _medLocs.findIndex(l => l.id === _medSelected);
+  if (idx === -1) return;
+  const loc = _medLocs[idx];
+  if (loc.id > 0) _medDeleted.push(loc.id);
+  _medLocs.splice(idx, 1);
+  _medSelected = null;
+  const props = $("#medProps"); if (props) props.style.display = "none";
+  drawMapEditor();
+}
+function applyMapProps() {
+  if (_medSelected == null) return;
+  const loc = _medLocs.find(l => l.id === _medSelected);
+  if (!loc) return;
+  const ni = $("#medName"); if (ni) loc.name = ni.value.trim() || loc.name;
+  const ki = $("#medKind"); if (ki) loc.kind = ki.value;
+  drawMapEditor();
+}
 function drawMapEditor() {
   const svg = $("#medSvg");
   if (!svg) return;
-  svg.innerHTML = _medLocs.map(l => `
+  svg.innerHTML = _medLocs.map(l => {
+    const sel = l.id === _medSelected;
+    return `
     <g data-id="${l.id}" style="cursor:move">
-      <rect class="med-rect" data-id="${l.id}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="rgba(225,6,19,0.15)" stroke="#FF2E3A" stroke-width="2" />
+      <rect class="med-rect" data-id="${l.id}" x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" fill="${sel ? 'rgba(225,6,19,0.3)' : 'rgba(225,6,19,0.15)'}" stroke="${sel ? '#F5B301' : '#FF2E3A'}" stroke-width="${sel ? 3 : 2}" />
       <text x="${l.x+4}" y="${l.y+14}" font-size="12" fill="#fff" style="pointer-events:none">${l.name}</text>
       <circle class="med-handle" data-id="${l.id}" cx="${l.x+l.w}" cy="${l.y+l.h}" r="6" fill="#F5B301" style="cursor:nwse-resize" />
     </g>
-  `).join("");
-  // bind drag
+  `; }).join("");
   svg.querySelectorAll(".med-rect").forEach(rect => {
+    rect.addEventListener("click", (e) => { e.stopPropagation(); selectMedLoc(Number(rect.getAttribute("data-id"))); });
     rect.addEventListener("mousedown", (e) => {
+      // only drag if not clicking handle
+      if (e.target.classList.contains("med-handle")) return;
       e.preventDefault();
       const id = Number(rect.getAttribute("data-id"));
       const loc = _medLocs.find(l => l.id === id);
       if (!loc) return;
+      selectMedLoc(id);
       const start = _svgPoint(svg, e);
       const orig = { x: loc.x, y: loc.y };
       const onMove = (ev) => {
@@ -428,6 +488,7 @@ function drawMapEditor() {
       const id = Number(h.getAttribute("data-id"));
       const loc = _medLocs.find(l => l.id === id);
       if (!loc) return;
+      selectMedLoc(id);
       const start = _svgPoint(svg, e);
       const orig = { w: loc.w, h: loc.h };
       const onMove = (ev) => {
@@ -446,13 +507,23 @@ async function saveMapEditor() {
   const status = $("#medStatus");
   status.textContent = "Saving...";
   try {
-    for (const loc of _medLocs) {
-      await api("/api/admin/locations/" + loc.id, { method: "PUT", body: JSON.stringify({
-        name: loc.name, kind: loc.kind, building: loc.building,
-        x: loc.x, y: loc.y, w: loc.w, h: loc.h,
-      }) });
+    // deletes
+    for (const id of _medDeleted) {
+      await api("/api/admin/locations/" + id, { method: "DELETE" });
     }
+    // updates + creates
+    for (const loc of _medLocs) {
+      const body = { name: loc.name, kind: loc.kind, building: loc.building, x: loc.x, y: loc.y, w: loc.w, h: loc.h };
+      if (loc.id > 0) {
+        await api("/api/admin/locations/" + loc.id, { method: "PUT", body: JSON.stringify(body) });
+      } else {
+        const created = await api("/api/admin/locations", { method: "POST", body: JSON.stringify(body) });
+        loc.id = created.id;
+      }
+    }
+    _medDeleted = [];
     status.textContent = "Saved " + _medLocs.length + " locations.";
+    await loadMapEditor();
   } catch (e) {
     status.textContent = "Save failed: " + e.message;
   }
