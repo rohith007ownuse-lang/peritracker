@@ -328,6 +328,94 @@ CREATE TABLE IF NOT EXISTS user_badges (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (badge_id) REFERENCES badges(id)
 );
+
+-- V2.0 reward system tables
+CREATE TABLE IF NOT EXISTS student_wallets (
+    user_id INTEGER PRIMARY KEY,
+    credits_balance INTEGER NOT NULL DEFAULT 0,
+    tokens_balance INTEGER NOT NULL DEFAULT 0,
+    reputation INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS credit_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    transaction_type TEXT NOT NULL DEFAULT 'CREDIT',
+    activity TEXT NOT NULL,
+    reference_id INTEGER,
+    amount INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'APPROVED',
+    description TEXT,
+    admin_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, activity, reference_id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (admin_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_credit_tx_user ON credit_transactions(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_credit_tx_activity ON credit_transactions(activity, created_at);
+CREATE TABLE IF NOT EXISTS token_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    transaction_type TEXT NOT NULL DEFAULT 'CREDIT',
+    activity TEXT NOT NULL,
+    reference_id INTEGER,
+    amount INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'APPROVED',
+    description TEXT,
+    admin_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, activity, reference_id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (admin_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_token_tx_user ON token_transactions(user_id, created_at);
+CREATE TABLE IF NOT EXISTS reward_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    credits INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    daily_limit INTEGER,
+    cooldown_minutes INTEGER,
+    description TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS reward_challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    challenge_type TEXT NOT NULL DEFAULT 'daily',
+    requirement TEXT,
+    reward_credits INTEGER NOT NULL DEFAULT 0,
+    start_at TEXT,
+    end_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS report_verifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL,
+    verifier_user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (report_id, verifier_user_id),
+    FOREIGN KEY (report_id) REFERENCES reports(id),
+    FOREIGN KEY (verifier_user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_report_verifications_report ON report_verifications(report_id);
+CREATE TABLE IF NOT EXISTS suspicious_activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    activity_type TEXT NOT NULL,
+    details TEXT,
+    severity TEXT NOT NULL DEFAULT 'low',
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    reviewer_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (reviewer_id) REFERENCES users(id)
+);
 """
 
 DEPARTMENTS = [
@@ -457,6 +545,22 @@ def _migrate(c):
         c.execute("ALTER TABLE users ADD COLUMN register_number TEXT")
     if "status" not in user_cols:
         c.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    if "profile_picture" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN profile_picture TEXT")
+    if "hide_leaderboard" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN hide_leaderboard INTEGER NOT NULL DEFAULT 0")
+    if "reputation" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN reputation INTEGER NOT NULL DEFAULT 0")
+
+    report_cols = {r["name"] for r in c.execute("PRAGMA table_info(reports)")}
+    if "status" not in report_cols:
+        c.execute("ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'Pending'")
+    if "confidence" not in report_cols:
+        c.execute("ALTER TABLE reports ADD COLUMN confidence TEXT")
+    if "expires_at" not in report_cols:
+        c.execute("ALTER TABLE reports ADD COLUMN expires_at TEXT")
+    if "updated_at" not in report_cols:
+        c.execute("ALTER TABLE reports ADD COLUMN updated_at TEXT")
 
     # Accounts still using the seeded demo password must replace it before use.
     admin = c.execute(
@@ -477,6 +581,46 @@ def _migrate(c):
         c.execute("ALTER TABLE sessions ADD COLUMN expires_at TEXT")
         c.execute(
             f"UPDATE sessions SET expires_at = datetime(created_at, '+{SESSION_HOURS} hours')"
+        )
+
+
+def _backfill_v2(c):
+    """Ensure V2 wallets/transactions exist and reconcile balances."""
+    for (uid,) in c.execute("SELECT id FROM users").fetchall():
+        c.execute("INSERT OR IGNORE INTO student_wallets (user_id) VALUES (?)", (uid,))
+    if c.execute("SELECT COUNT(*) FROM credit_transactions").fetchone()[0] == 0:
+        for r in c.execute("SELECT user_id, kind, points, note, created_at FROM points").fetchall():
+            try:
+                c.execute(
+                    """INSERT INTO credit_transactions
+                       (user_id, transaction_type, activity, amount, status, description, created_at)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (r["user_id"], "CREDIT", r["kind"], r["points"], "APPROVED", r["note"], r["created_at"]),
+                )
+            except Exception:
+                pass
+    c.execute(
+        """UPDATE student_wallets SET credits_balance = COALESCE(
+             (SELECT SUM(amount) FROM credit_transactions WHERE user_id = student_wallets.user_id AND status = 'APPROVED'), 0
+           ), updated_at = datetime('now')"""
+    )
+    # Seed default reward rules if empty
+    if c.execute("SELECT COUNT(*) FROM reward_rules").fetchone()[0] == 0:
+        rules = [
+            ("FACULTY_REPORT_ACCEPTED", "Accepted faculty location report", 10, 0, 30, 30, "Report passes verification"),
+            ("REPORT_CONFIRMATION", "Independent report confirmation", 5, 0, 20, None, "Validates another student's report"),
+            ("FACILITY_ISSUE_ACCEPTED", "Accepted campus facility issue", 5, 0, None, None, "Admin accepts the issue"),
+            ("CAMPUS_INFO", "Useful campus information", 3, 0, 10, None, "Contribution approved"),
+            ("LOST_FOUND_VERIFIED", "Accepted lost-and-found submission", 5, 0, None, None, "Information is verified"),
+            ("EVENT_PARTICIPATION", "Successful event participation", 10, 0, None, None, "Attendance confirmed"),
+            ("CAMPUS_SUGGESTION", "Approved campus improvement suggestion", 10, 0, None, None, "Admin approves suggestion"),
+            ("DAILY_LOGIN", "Daily login", 2, 0, 2, 1440, "One eligible reward per day"),
+            ("WEEKLY_CHALLENGE", "Weekly contribution challenge", 15, 0, None, None, "Challenge requirements completed"),
+        ]
+        c.executemany(
+            """INSERT INTO reward_rules (activity_code, name, credits, tokens, daily_limit, cooldown_minutes, description)
+               VALUES (?,?,?,?,?,?,?)""",
+            rules,
         )
 
 
@@ -555,6 +699,7 @@ def init_db():
             )
         _refresh_locations(c)
         _seed_extras(c)
+        _backfill_v2(c)
         if c.execute("SELECT COUNT(*) FROM emergency_contacts").fetchone()[0] == 0:
             c.executemany(
                 "INSERT INTO emergency_contacts (label, value, kind, sort_order) VALUES (?,?,?,?)",

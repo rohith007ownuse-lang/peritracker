@@ -36,7 +36,7 @@ def _confidence(c, faculty_id: int):
     """
     from datetime import datetime, timedelta
     now = datetime.now(timezone.utc)
-    RE = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "120"))
+    RE = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "30"))
     HLM = max(5.0, RE / 2)
     cutoff = now - timedelta(minutes=RE)
     rows = c.execute(
@@ -129,11 +129,23 @@ from .gamify import (
     notify_watchers,
     BADGES,
     REPORT_POINTS,
+    REPORT_FIRST_POINTS,
+    REPORT_CONFIRM_POINTS,
     VERIFY_BONUS,
+    ensure_wallet,
+    wallet_balances,
+    award_credit,
+    award_token,
+    reverse_credit,
+    credit_history,
+    token_history,
+    update_reputation,
+    leaderboard_v2,
+    level_for_credits,
 )
 
 # Configurable policy values
-REPORT_EXPIRY_MINUTES = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "120"))
+REPORT_EXPIRY_MINUTES = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "30"))
 MAX_REPORTS_PER_HOUR = int(os.environ.get("SPIDER_MAX_REPORTS_PER_HOUR", "6"))
 MAX_OBSERVATION_AGE_MIN = 60
 CONFIDENCE_HALF_LIFE_MIN = max(5.0, REPORT_EXPIRY_MINUTES / 2)
@@ -271,6 +283,7 @@ def register(body: RegisterIn):
             (body.name.strip(), email, h, s, body.register_number, body.department_id, body.year),
         )
         user = c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        ensure_wallet(c, user["id"])
         token = _new_session(c, user["id"])
     return {"token": token, "user": _public_user(user)}
 
@@ -309,17 +322,11 @@ def daily_login(user=Depends(current_user)):
     """Award the daily login bonus at most once per UTC day (server-side dedup)."""
     today = utcnow().date().isoformat()
     with conn() as c:
-        already = c.execute(
-            """SELECT 1 FROM points WHERE user_id = ? AND kind = 'daily_login'
-               AND substr(created_at, 1, 10) = ?""",
-            (user["id"], today),
-        ).fetchone()
-        if already:
-            pts = points_total(c, user["id"])
-            return {"awarded": False, "points": pts, "tokens": pts // 20}
-        award(c, user["id"], "daily_login", 5, f"daily_login:{today}")
-        pts = points_total(c, user["id"])
-    return {"awarded": True, "points": pts, "tokens": pts // 20}
+        amt, reason = award_credit(c, user["id"], "DAILY_LOGIN", None, int(today.replace("-", "")),
+                                   f"daily_login:{today}")
+        bal = wallet_balances(c, user["id"])
+        pts = bal["credits"]
+    return {"awarded": amt > 0, "points": pts, "tokens": bal["tokens"], "credits": pts, "reason": reason}
 
 
 @app.post("/api/me/password")
@@ -495,29 +502,99 @@ def submit_report(body: ReportIn, user=Depends(require_ready)):
         ).fetchone()
         if dup:
             raise HTTPException(409, "You already reported this faculty member at this location recently")
+        RE = int(os.environ.get("SPIDER_REPORT_EXPIRY_MIN", "30"))
+        expires_at = iso(observed + timedelta(minutes=RE))
         cur = c.execute(
-            """INSERT INTO reports (user_id, faculty_id, location_id, observed_at, submitted_at, note)
-               VALUES (?,?,?,?,?,?)""",
-            (user["id"], body.faculty_id, body.location_id, iso(observed), iso(now), (body.note or "").strip() or None),
+            """INSERT INTO reports (user_id, faculty_id, location_id, observed_at, submitted_at, note, status, expires_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (user["id"], body.faculty_id, body.location_id, iso(observed), iso(now), (body.note or "").strip() or None, "Pending", expires_at),
         )
         report_id = cur.lastrowid
-        # Award points (submit)
-        award(c, user["id"], "report", REPORT_POINTS, f"report:{report_id} faculty {body.faculty_id} at {body.location_id}")
-        # Validated bonus: if this report pushes the faculty location to HIGH confidence
-        # and this user contributed to it, award the bonus once per report.
+        # Suspicious activity detection: too many reports in 60s
+        recent_1min = c.execute(
+            "SELECT COUNT(*) FROM reports WHERE user_id = ? AND submitted_at >= ?",
+            (user["id"], iso(now - timedelta(seconds=60))),
+        ).fetchone()[0]
+        if recent_1min >= 5:
+            c.execute("INSERT INTO suspicious_activities (user_id, activity_type, details, severity) VALUES (?,?,?,?)",
+                      (user["id"], "rapid_reports", f"{recent_1min} reports within 60s", "medium"))
         conf = _confidence(c, body.faculty_id)
-        if conf.get("status") == "HIGH" and conf.get("location_id") == body.location_id:
-            already = c.execute(
-                "SELECT 1 FROM points WHERE user_id = ? AND kind = 'verify' AND note = ?",
-                (user["id"], f"verify:{report_id}"),
-            ).fetchone()
-            if not already:
-                award(c, user["id"], "verify", VERIFY_BONUS, f"verify:{report_id}")
+        # Map confidence to status
+        if conf.get("conflicts", 0) > 0:
+            status = "Disputed"
+        elif conf.get("status") == "HIGH":
+            status = "Accepted"
+        elif conf.get("status") == "MEDIUM":
+            status = "Confirmed"
+        else:
+            status = "Pending"
+        # Expiry check
+        if conf.get("status") == "UNCONFIRMED" and conf.get("age_min") is not None and conf.get("age_min", 0) > RE:
+            status = "Expired"
+        c.execute("UPDATE reports SET status=?, confidence=?, updated_at=? WHERE id=?",
+                  (status, conf.get("status"), iso(now), report_id))
+        credits_awarded = 0
+        if status == "Accepted":
+            amt, _ = award_credit(c, user["id"], "FACULTY_REPORT_ACCEPTED", None, report_id,
+                                  f"Accepted faculty location report #{report_id}")
+            credits_awarded = amt
+            update_reputation(c, user["id"], 2)
         # Notify watchers (only for MEDIUM/HIGH confidence)
         notify_watchers(c, body.faculty_id, conf, exclude_user_id=user["id"])
-        # Refresh the last-report for this faculty
+        # Acknowledge to admins when there are conflicting or many reports
+        if conf.get("conflicts", 0) > 0 or conf.get("reporters", 0) >= 3:
+            fac = c.execute("SELECT name FROM faculty WHERE id = ?", (body.faculty_id,)).fetchone()
+            admins = c.execute("SELECT id FROM users WHERE role IN ('super_admin','dept_admin') AND status='active'").fetchall()
+            title = f"Faculty sighting needs review: {fac['name'] if fac else body.faculty_id}"
+            bodytxt = f"{conf.get('reporters',0)} report(s), {conf.get('conflicts',0)} conflict(s) at {conf.get('location_name')}"
+            for a in admins:
+                notify(c, a["id"], "report", title, bodytxt, "admin")
         last = conf
-        return {"ok": True, "last_report": last, "report_id": report_id}
+        return {"ok": True, "last_report": last, "report_id": report_id, "status": status, "credits_awarded": credits_awarded}
+
+
+@app.post("/api/reports/{report_id}/confirm")
+def confirm_report(report_id: int, user=Depends(require_ready)):
+    """Independent student confirms an existing report. Cannot confirm own."""
+    with conn() as c:
+        rep = c.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+        if not rep:
+            raise HTTPException(404, "Report not found")
+        if rep["user_id"] == user["id"]:
+            raise HTTPException(400, "Cannot confirm your own report")
+        # cooldown/duplicate handled by unique constraint
+        try:
+            c.execute("INSERT INTO report_verifications (report_id, verifier_user_id) VALUES (?,?)",
+                      (report_id, user["id"]))
+        except Exception:
+            raise HTTPException(409, "Already confirmed")
+        # Recompute confidence for faculty
+        conf = _confidence(c, rep["faculty_id"])
+        if conf.get("conflicts", 0) > 0:
+            status = "Disputed"
+        elif conf.get("status") == "HIGH":
+            status = "Accepted"
+        elif conf.get("status") == "MEDIUM":
+            status = "Confirmed"
+        else:
+            status = "Pending"
+        c.execute("UPDATE reports SET status=?, confidence=?, updated_at=? WHERE id=?",
+                  (status, conf.get("status"), iso(utcnow()), report_id))
+        credits_awarded = 0
+        # Award confirmer +5 if report accepted
+        if status in ("Confirmed", "Accepted"):
+            amt, _ = award_credit(c, user["id"], "REPORT_CONFIRMATION", None, report_id,
+                                  f"Confirmed report #{report_id}")
+            credits_awarded += amt
+        # If newly accepted, award original reporter if not already
+        if status == "Accepted":
+            amt2, _ = award_credit(c, rep["user_id"], "FACULTY_REPORT_ACCEPTED", None, report_id,
+                                   f"Accepted faculty location report #{report_id}")
+            credits_awarded += amt2
+            update_reputation(c, rep["user_id"], 2)
+        # Reputation: +1 for valid confirmation
+        update_reputation(c, user["id"], 1)
+        return {"ok": True, "status": status, "confidence": conf, "credits_awarded": credits_awarded}
 
 
 # ---------- admin ----------
@@ -526,8 +603,8 @@ def submit_report(body: ReportIn, user=Depends(require_ready)):
 def admin_reports(limit: int = Query(default=50, le=200), admin=Depends(require_admin)):
     with conn() as c:
         rows = c.execute(
-            """SELECT r.id, r.observed_at, r.submitted_at, r.note, r.flagged,
-                      u.email AS reporter, f.name AS faculty, l.name AS location
+            """SELECT r.id, r.user_id, r.observed_at, r.submitted_at, r.note, r.flagged,
+                      u.email AS reporter, u.name AS reporter_name, f.name AS faculty, l.name AS location
                FROM reports r JOIN users u ON u.id = r.user_id
                JOIN faculty f ON f.id = r.faculty_id JOIN locations l ON l.id = r.location_id
                ORDER BY r.submitted_at DESC LIMIT ?""",
@@ -1335,6 +1412,111 @@ def set_user_status(user_id: int, status: str = Query(...), admin=Depends(requir
     return {"ok": True}
 
 
+# ---------- rewards admin ----------
+
+@app.get("/api/admin/reward-rules")
+def admin_reward_rules(admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute("SELECT * FROM reward_rules ORDER BY activity_code").fetchall()
+    return [dict(r) for r in rows]
+
+
+class RewardRuleIn(BaseModel):
+    credits: int | None = None
+    tokens: int | None = None
+    enabled: bool | None = None
+    daily_limit: int | None = None
+    cooldown_minutes: int | None = None
+    description: str | None = None
+
+
+@app.put("/api/admin/reward-rules/{activity_code}")
+def update_reward_rule(activity_code: str, body: RewardRuleIn, admin=Depends(require_admin)):
+    with conn() as c:
+        rule = c.execute("SELECT * FROM reward_rules WHERE activity_code = ?", (activity_code,)).fetchone()
+        if not rule:
+            raise HTTPException(404, "Rule not found")
+        fields = {}
+        if body.credits is not None: fields["credits"] = body.credits
+        if body.tokens is not None: fields["tokens"] = body.tokens
+        if body.enabled is not None: fields["enabled"] = 1 if body.enabled else 0
+        if body.daily_limit is not None: fields["daily_limit"] = body.daily_limit
+        if body.cooldown_minutes is not None: fields["cooldown_minutes"] = body.cooldown_minutes
+        if body.description is not None: fields["description"] = body.description
+        if not fields:
+            return {"ok": True}
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        vals = list(fields.values()) + [activity_code]
+        c.execute(f"UPDATE reward_rules SET {sets}, updated_at = ? WHERE activity_code = ?", (*vals[:-1], iso(utcnow()), activity_code))
+        _audit(c, admin, "update_reward_rule", "reward_rule", None, f"{activity_code}: {fields}")
+    return {"ok": True}
+
+
+class ManualAwardIn(BaseModel):
+    user_id: int
+    amount: int
+    activity: str = "MANUAL_ADJUSTMENT"
+    description: str = "Manual admin adjustment"
+
+
+@app.post("/api/admin/credits/award")
+def admin_award_credits(body: ManualAwardIn, admin=Depends(require_admin)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (body.user_id,)).fetchone():
+            raise HTTPException(404, "User not found")
+        ensure_wallet(c, body.user_id)
+        c.execute(
+            """INSERT INTO credit_transactions (user_id, transaction_type, activity, amount, status, description, admin_id)
+               VALUES (?,?,?,?,?,?,?)""",
+            (body.user_id, "CREDIT", body.activity, body.amount, "APPROVED", body.description, admin["id"]),
+        )
+        c.execute("UPDATE student_wallets SET credits_balance = credits_balance + ?, updated_at = ? WHERE user_id = ?",
+                  (body.amount, iso(utcnow()), body.user_id))
+        _audit(c, admin, "manual_credit", "user", body.user_id, f"{body.amount} SP: {body.description}")
+    return {"ok": True}
+
+
+@app.post("/api/admin/credits/reverse/{transaction_id}")
+def admin_reverse_credit(transaction_id: int, reason: str = Query(...), admin=Depends(require_admin)):
+    with conn() as c:
+        ok = reverse_credit(c, transaction_id, reason, admin["id"])
+        if not ok:
+            raise HTTPException(400, "Cannot reverse")
+        _audit(c, admin, "reverse_credit", "credit_transaction", transaction_id, reason)
+    return {"ok": True}
+
+
+@app.get("/api/admin/credit-transactions")
+def admin_credit_transactions(user_id: int | None = None, limit: int = Query(default=100, le=500), admin=Depends(require_admin)):
+    with conn() as c:
+        if user_id:
+            rows = c.execute("SELECT * FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?", (user_id, limit)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM credit_transactions ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/admin/suspicious")
+def admin_suspicious(admin=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute("SELECT * FROM suspicious_activities ORDER BY created_at DESC LIMIT 200").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.put("/api/admin/suspicious/{sid}/review")
+def review_suspicious(sid: int, reviewed: bool = True, admin=Depends(require_admin)):
+    with conn() as c:
+        c.execute("UPDATE suspicious_activities SET reviewed = ?, reviewer_id = ? WHERE id = ?",
+                  (1 if reviewed else 0, admin["id"], sid))
+    return {"ok": True}
+
+
+@app.get("/api/leaderboard/v2")
+def leaderboard_v2_endpoint(period: str = Query(default="all"), department_id: int | None = None, limit: int = Query(default=20, le=100)):
+    with conn() as c:
+        return leaderboard_v2(c, period, limit, department_id)
+
+
 # ---------- events (Spider Connect) ----------
 
 @app.get("/api/events")
@@ -1547,20 +1729,53 @@ def faculty_availability(faculty_id: int):
 @app.get("/api/me/points")
 def my_points(user=Depends(current_user)):
     with conn() as c:
-        pts = points_total(c, user["id"])
-        rank = rank_of(c, user["id"])
+        bal = wallet_balances(c, user["id"])
+        pts = bal["credits"]
+        # rank by credits
+        better = c.execute(
+            """SELECT COUNT(*) FROM student_wallets WHERE credits_balance > ?""", (pts,)
+        ).fetchone()[0]
+        rank = better + 1 if pts > 0 else None
         since = utcnow() - timedelta(days=30)
-        recent = points_since(c, user["id"], since)
+        recent = c.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM credit_transactions WHERE user_id = ? AND status='APPROVED' AND created_at >= ?",
+            (user["id"], iso(since)),
+        ).fetchone()[0]
         us = user_stats(c, user["id"], _confidence)
         ubs = badges_for(c, user["id"], _confidence)
+        lvl = level_for_credits(pts)
     return {
         "points": pts,
-        "tokens": pts // 20,
+        "credits": pts,
+        "tokens": bal["tokens"],
+        "reputation": bal["reputation"],
+        "level": lvl,
         "rank": rank,
-        "recent_30d": recent,
+        "recent_30d": int(recent or 0),
         "badges": ubs,
         "stats": us,
     }
+
+
+@app.get("/api/me/wallet")
+def my_wallet(user=Depends(current_user)):
+    with conn() as c:
+        ensure_wallet(c, user["id"])
+        bal = wallet_balances(c, user["id"])
+        lvl = level_for_credits(bal["credits"])
+    return {"credits": bal["credits"], "tokens": bal["tokens"], "reputation": bal["reputation"], "level": lvl}
+
+
+@app.get("/api/me/credit-history")
+def my_credit_history(limit: int = Query(default=50, le=200), user=Depends(current_user)):
+    with conn() as c:
+        return credit_history(c, user["id"], limit)
+
+
+@app.get("/api/me/token-history")
+def my_token_history(limit: int = Query(default=50, le=200), user=Depends(current_user)):
+    with conn() as c:
+        return token_history(c, user["id"], limit)
 
 
 # ---------- notifications (student-facing) ----------

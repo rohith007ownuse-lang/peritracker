@@ -385,6 +385,7 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('announcements')">Announcements</button>
         <button class="btn small" onclick="switchAdminTab('buildings')">Buildings</button>
         <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
+        <button class="btn small" onclick="switchAdminTab('reports')">Reports</button>
         <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
         <button class="btn small" onclick="switchAdminTab('broadcast')">Broadcast</button>
         <button class="btn small" onclick="navigate('mapEditor')">Locations (map)</button>
@@ -404,6 +405,7 @@ async function switchAdminTab(tab) {
   else if (tab === "announcements") await renderAdminAnnouncements(body);
   else if (tab === "buildings") await renderAdminBuildings(body);
   else if (tab === "users") await renderAdminUsers(body);
+  else if (tab === "reports") await renderAdminReports(body);
   else if (tab === "audit") await renderAdminAudit(body);
   else if (tab === "broadcast") await renderAdminBroadcast(body);
 }
@@ -619,6 +621,36 @@ async function setUserRole(id, role) {
 async function toggleUserStatus(id, current) {
   const next = current === 'active' ? 'suspended' : 'active';
   try { await api("/api/admin/users/" + id + "/status?status=" + next, { method: "PUT" }); toast("Status: " + next); await renderAdminUsers($("#adminBody")); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+
+async function renderAdminReports(body) {
+  let reports = [];
+  try { reports = await api("/api/admin/reports"); } catch (e) { reports = []; }
+  body.innerHTML = `
+    <h3 style="margin:0 0 8px">Reports (faculty sightings)</h3>
+    <div id="arList"><p class="muted">Loading…</p></div>
+  `;
+  const list = $("#arList");
+  list.innerHTML = reports.map(r => `
+    <div class="card" style="padding:10px;margin-bottom:6px">
+      <div><b>${r.faculty}</b> → ${r.location} ${r.flagged ? '<span style="color:#ff2e3a">(flagged)</span>' : ''}</div>
+      <div class="muted small">reporter: ${r.reporter_name || r.reporter} (${r.reporter}) · observed ${r.observed_at} · submitted ${r.submitted_at}</div>
+      ${r.note ? '<div class="muted small">note: ' + r.note + '</div>' : ''}
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+        <button class="btn ghost small" onclick="flagReport(${r.id}, ${!r.flagged})">${r.flagged ? 'Unflag' : 'Flag'}</button>
+        <button class="btn ghost small" onclick="banReporter(${r.user_id})">Ban reporter</button>
+      </div>
+    </div>
+  `).join("") || "<p class='muted'>No reports.</p>";
+}
+async function flagReport(id, flagged) {
+  try { await api("/api/admin/reports/" + id + "/flag?flagged=" + flagged, { method: "POST" }); toast("Updated"); await renderAdminReports($("#adminBody")); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function banReporter(uid) {
+  if (!confirm("Suspend this reporter?")) return;
+  try { await api("/api/admin/users/" + uid + "/status?status=suspended", { method: "PUT" }); toast("Reporter suspended"); await renderAdminReports($("#adminBody")); }
   catch (e) { toast("Failed: " + e.message); }
 }
 
@@ -1847,7 +1879,7 @@ async function awardDailyLogin() {
     state.credits = data.points;
     state.tokens = data.tokens;
     renderCredits();
-    if (data.awarded) toast("+5 Credits for daily login!");
+    if (data.awarded) toast("+2 Credits for daily login!");
   } catch (e) {
     // fallback to local tracking if endpoint unavailable
     const lastLogin = localStorage.getItem("lastLoginDate");
@@ -1856,7 +1888,7 @@ async function awardDailyLogin() {
       state.credits += 5;
       renderCredits();
       localStorage.setItem("lastLoginDate", today);
-      toast("+5 Credits for daily login!");
+             toast("+2 Credits for daily login!");
     }
   }
 }
