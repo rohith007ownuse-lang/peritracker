@@ -133,6 +133,7 @@ function renderScreen(screen) {
     case "adminPanel": renderAdminPanel(); break;
     case "campusUpdates": renderCampusUpdates(); break;
     case "notifications": renderNotifications(); break;
+    case "assistant": renderAssistant(); break;
     default: renderLogin();
   }
 }
@@ -827,6 +828,32 @@ async function sendBroadcast() {
   } catch (e) { toast("Failed: " + e.message); }
 }
 
+async function renderAssistant() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Spider Assist</span></div></div>
+    <main style="padding:12px">
+      <div style="display:flex;gap:6px;margin-bottom:10px">
+        <input id="asQ" placeholder="Ask about campus…" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+        <button class="btn small" onclick="askAssistant()">Ask</button>
+      </div>
+      <div id="asAns" class="card" style="padding:12px;min-height:60px"><p class="muted">Answers come from approved campus data.</p></div>
+    </main>
+  `;
+  renderBottomNav("home");
+  $("#asQ").addEventListener("keydown", e => { if (e.key === "Enter") askAssistant(); });
+}
+async function askAssistant() {
+  const q = $("#asQ").value.trim();
+  if (!q) return;
+  const box = $("#asAns");
+  box.innerHTML = "<p class='muted'>Thinking…</p>";
+  try {
+    const d = await api("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question: q }) });
+    box.innerHTML = `<pre style="white-space:pre-wrap;margin:0;font-family:inherit">${d.answer}</pre>`;
+  } catch (e) { box.innerHTML = "<p class='muted'>Failed: " + e.message + "</p>"; }
+}
+
 async function renderMapEditor() {
   if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
@@ -1428,6 +1455,10 @@ function loadHomeData() {
         <div class="card" onclick="navigate('map')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🗺️</div>
           <div><div style="font-weight:700;font-size:.95rem">Campus Map</div><div style="color:var(--muted);font-size:.8rem">Navigate Campus</div></div>
+        </div>
+        <div class="card" onclick="navigate('assistant')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🤖</div>
+          <div><div style="font-weight:700;font-size:.95rem">Spider Assist</div><div style="color:var(--muted);font-size:.8rem">Ask anything</div></div>
         </div>
         <div class="card" onclick="navigate('campusUpdates')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📝</div>

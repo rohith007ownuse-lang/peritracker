@@ -1447,6 +1447,91 @@ class AssistantQ(BaseModel):
     kind: str = Field(default="last", pattern="^(last|by_day)$")
 
 
+class AssistantAskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/assistant/ask")
+def assistant_ask(body: AssistantAskIn, user=Depends(current_user)):
+    q = body.question.strip().lower()
+    answer_parts = []
+    links = []
+    with conn() as c:
+        # buildings / locations
+        if any(w in q for w in ("where", "find", "locate", "location")):
+            for r in c.execute("SELECT id, name, building FROM locations WHERE name LIKE ? OR building LIKE ? LIMIT 5", (f"%{q.split()[-1]}%", f"%{q.split()[-1]}%")):
+                pass
+        # keyword search across entities
+        tokens = [t for t in q.replace("?", "").split() if len(t) > 2]
+        # locations
+        locs = []
+        for t in tokens:
+            for r in c.execute("SELECT id, name, kind, building FROM locations WHERE name LIKE ? OR building LIKE ? LIMIT 5", (f"%{t}%", f"%{t}%")):
+                locs.append(r)
+        if locs:
+            seen = set()
+            for r in locs:
+                if r["id"] in seen: continue
+                seen.add(r["id"])
+                answer_parts.append(f"Location: {r['name']} ({r['kind']})" + (f" in {r['building']}" if r['building'] else ""))
+                links.append({"type": "location", "id": r["id"], "title": r["name"]})
+        # buildings
+        blds = []
+        for t in tokens:
+            for r in c.execute("SELECT id, name, short, description, labs, classrooms, facilities FROM buildings WHERE name LIKE ? OR short LIKE ? OR description LIKE ? OR labs LIKE ? OR classrooms LIKE ? LIMIT 5", (f"%{t}%",)*5):
+                blds.append(r)
+        if blds:
+            seen = set()
+            for r in blds:
+                if r["id"] in seen: continue
+                seen.add(r["id"])
+                info = r["name"]
+                if r["labs"]: info += f" | Labs: {r['labs']}"
+                if r["classrooms"]: info += f" | Rooms: {r['classrooms']}"
+                if r["facilities"]: info += f" | Facilities: {r['facilities']}"
+                answer_parts.append("Building: " + info)
+                links.append({"type": "building", "id": r["id"], "title": r["name"]})
+        # faculty
+        facs = []
+        for t in tokens:
+            for r in c.execute("SELECT id, name, designation, specialization FROM faculty WHERE name LIKE ? OR designation LIKE ? OR specialization LIKE ? LIMIT 5", (f"%{t}%",)*3):
+                facs.append(r)
+        if facs:
+            seen = set()
+            for r in facs:
+                if r["id"] in seen: continue
+                seen.add(r["id"])
+                answer_parts.append(f"Faculty: {r['name']} — {r['designation']}" + (f" ({r['specialization']})" if r['specialization'] else ""))
+                links.append({"type": "faculty", "id": r["id"], "title": r["name"]})
+        # departments
+        depts = []
+        for t in tokens:
+            for r in c.execute("SELECT id, name, short FROM departments WHERE name LIKE ? OR short LIKE ? LIMIT 5", (f"%{t}%",)*2):
+                depts.append(r)
+        if depts:
+            seen = set()
+            for r in depts:
+                if r["id"] in seen: continue
+                seen.add(r["id"])
+                answer_parts.append(f"Department: {r['name']} ({r['short']})")
+        # announcements
+        anns = []
+        for t in tokens:
+            for r in c.execute("SELECT id, title, body FROM announcements WHERE title LIKE ? OR body LIKE ? LIMIT 5", (f"%{t}%",)*2):
+                anns.append(r)
+        if anns:
+            seen = set()
+            for r in anns:
+                if r["id"] in seen: continue
+                seen.add(r["id"])
+                answer_parts.append(f"Announcement: {r['title']} — {(r['body'] or '')[:120]}")
+    if not answer_parts:
+        answer = "I couldn't find matching campus information. Try searching for a building, room, faculty, department, or announcement keyword."
+    else:
+        answer = "\n".join(answer_parts)
+    return {"answer": answer, "links": links}
+
+
 @app.get("/api/me/assistant")
 def assistant_view(user=Depends(current_user), kind: str = Query(default="last", pattern="^(last|by_day)$")):
     """Small helper the assistant panel shows: who's around, when last seen, campus help queue."""
