@@ -135,6 +135,7 @@ function renderScreen(screen) {
     case "notifications": renderNotifications(); break;
     case "assistant": renderAssistant(); break;
     case "complaints": renderComplaints(); break;
+    case "events": renderEvents(); break;
     default: renderLogin();
   }
 }
@@ -927,6 +928,55 @@ async function updateComplaintStatus(id, status) {
   } catch (e) { toast("Failed: " + e.message); }
 }
 
+async function renderEvents() {
+  const app = $("#app");
+  app.innerHTML = `
+    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Events</span></div>
+      ${isAdmin() ? '<button class="btn small" onclick="showCreateEvent()">+ Event</button>' : ''}
+    </div>
+    <main style="padding:12px"><div id="evList"><p class="muted">Loading…</p></div></main>
+  `;
+  renderBottomNav("home");
+  await loadEvents();
+}
+async function loadEvents() {
+  try {
+    const data = await api("/api/events");
+    const list = $("#evList");
+    list.innerHTML = (data || []).map(e => `
+      <div class="card" style="padding:10px;margin-bottom:8px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b>${e.title}</b>
+          <span style="margin-left:auto;font-size:.75rem;color:var(--muted)">${e.start_at || ''}</span>
+        </div>
+        <p class="muted small" style="margin:4px 0">${e.description || ''}</p>
+        <div class="muted small">${e.department || ''} · ${e.location || ''} · ${e.registrations || 0} registered</div>
+        ${e.results ? `<div class="muted small" style="margin-top:4px;color:var(--ok)">Results: ${e.results}</div>` : ''}
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn small" onclick="registerEvent(${e.id})">Register</button>
+          <button class="btn ghost small" onclick="unregisterEvent(${e.id})">Unregister</button>
+        </div>
+      </div>
+    `).join("") || "<p class='muted'>No events.</p>";
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function registerEvent(id) {
+  try { await api("/api/events/" + id + "/register", { method: "POST" }); toast("Registered"); await loadEvents(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function unregisterEvent(id) {
+  try { await api("/api/events/" + id + "/register", { method: "DELETE" }); toast("Unregistered"); await loadEvents(); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+function showCreateEvent() {
+  const title = prompt("Event title:"); if (!title) return;
+  const desc = prompt("Description:");
+  const start = prompt("Start (YYYY-MM-DD HH:MM):");
+  const loc = prompt("Location:");
+  api("/api/admin/events", { method: "POST", body: JSON.stringify({ title: title.trim(), description: desc ? desc.trim() : null, start_at: start ? start.trim() : null, location: loc ? loc.trim() : null }) })
+    .then(() => { toast("Created"); loadEvents(); }).catch(e => toast("Failed: " + e.message));
+}
+
 async function renderMapEditor() {
   if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
@@ -1536,6 +1586,10 @@ function loadHomeData() {
         <div class="card" onclick="navigate('complaints')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🔧</div>
           <div><div style="font-weight:700;font-size:.95rem">Complaints</div><div style="color:var(--muted);font-size:.8rem">Report issues</div></div>
+        </div>
+        <div class="card" onclick="navigate('events')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📅</div>
+          <div><div style="font-weight:700;font-size:.95rem">Events</div><div style="color:var(--muted);font-size:.8rem">Register & view</div></div>
         </div>
         <div class="card" onclick="navigate('campusUpdates')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📝</div>

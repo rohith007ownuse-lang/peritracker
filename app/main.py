@@ -1114,6 +1114,17 @@ class BuildingIn(BaseModel):
     location_id: int | None = Field(default=None, ge=1)
 
 
+class EventIn(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    department_id: int | None = Field(default=None, ge=1)
+    location: str | None = Field(default=None, max_length=120)
+    start_at: str | None = Field(default=None, max_length=40)
+    end_at: str | None = Field(default=None, max_length=40)
+    image_url: str | None = Field(default=None, max_length=500)
+    results: str | None = Field(default=None, max_length=2000)
+
+
 class ComplaintIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
@@ -1322,6 +1333,88 @@ def set_user_status(user_id: int, status: str = Query(...), admin=Depends(requir
         c.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
         _audit(c, admin, "set_status", "user", user_id, status)
     return {"ok": True}
+
+
+# ---------- events (Spider Connect) ----------
+
+@app.get("/api/events")
+def list_events():
+    with conn() as c:
+        rows = c.execute("SELECT e.*, d.name AS department, d.short AS department_short, u.name AS author FROM events e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.id=e.created_by ORDER BY e.start_at, e.id DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/events/{event_id}")
+def get_event(event_id: int):
+    with conn() as c:
+        row = c.execute("SELECT e.*, d.name AS department FROM events e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id = ?", (event_id,)).fetchone()
+        if not row: raise HTTPException(404, "Event not found")
+        reg_count = c.execute("SELECT COUNT(*) FROM event_registrations WHERE event_id = ?", (event_id,)).fetchone()[0]
+        d = dict(row); d["registrations"] = reg_count
+    return d
+
+
+@app.post("/api/admin/events")
+def create_event(body: EventIn, user=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO events (title, description, department_id, location, start_at, end_at, image_url, results, created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+            (body.title.strip(), (body.description or "").strip() or None, body.department_id, (body.location or "").strip() or None,
+             body.start_at, body.end_at, (body.image_url or "").strip() or None, (body.results or "").strip() or None, user["id"]),
+        )
+        row = c.execute("SELECT * FROM events WHERE id = ?", (cur.lastrowid,)).fetchone()
+        _audit(c, user, "create", "event", cur.lastrowid, body.title.strip())
+    return dict(row)
+
+
+@app.put("/api/admin/events/{event_id}")
+def update_event(event_id: int, body: EventIn, user=Depends(require_admin)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone():
+            raise HTTPException(404, "Event not found")
+        c.execute(
+            "UPDATE events SET title=?, description=?, department_id=?, location=?, start_at=?, end_at=?, image_url=?, results=? WHERE id=?",
+            (body.title.strip(), (body.description or "").strip() or None, body.department_id, (body.location or "").strip() or None,
+             body.start_at, body.end_at, (body.image_url or "").strip() or None, (body.results or "").strip() or None, event_id),
+        )
+        row = c.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        _audit(c, user, "update", "event", event_id, body.title.strip())
+    return dict(row)
+
+
+@app.delete("/api/admin/events/{event_id}")
+def delete_event(event_id: int, user=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        if cur.rowcount == 0: raise HTTPException(404, "Event not found")
+        _audit(c, user, "delete", "event", event_id, None)
+    return {"ok": True}
+
+
+@app.post("/api/events/{event_id}/register")
+def register_event(event_id: int, user=Depends(require_ready)):
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone():
+            raise HTTPException(404, "Event not found")
+        try:
+            c.execute("INSERT INTO event_registrations (event_id, user_id) VALUES (?,?)", (event_id, user["id"]))
+        except Exception:
+            raise HTTPException(409, "Already registered")
+    return {"ok": True}
+
+
+@app.delete("/api/events/{event_id}/register")
+def unregister_event(event_id: int, user=Depends(require_ready)):
+    with conn() as c:
+        c.execute("DELETE FROM event_registrations WHERE event_id = ? AND user_id = ?", (event_id, user["id"]))
+    return {"ok": True}
+
+
+@app.get("/api/events/{event_id}/registrations")
+def event_registrations(event_id: int, user=Depends(require_admin)):
+    with conn() as c:
+        rows = c.execute("SELECT er.*, u.name, u.email FROM event_registrations er JOIN users u ON u.id=er.user_id WHERE er.event_id = ? ORDER BY er.registered_at", (event_id,)).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ---------- complaints / maintenance ----------
