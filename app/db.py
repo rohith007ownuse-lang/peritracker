@@ -190,6 +190,17 @@ CREATE TABLE IF NOT EXISTS department_links (
     FOREIGN KEY (a_id) REFERENCES departments(id),
     FOREIGN KEY (b_id) REFERENCES departments(id)
 );
+CREATE TABLE IF NOT EXISTS announcements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    body TEXT,
+    department_id INTEGER,
+    author_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (department_id) REFERENCES departments(id),
+    FOREIGN KEY (author_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_created ON announcements(created_at);
 """
 
 DEPARTMENTS = [

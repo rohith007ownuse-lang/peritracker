@@ -126,6 +126,7 @@ function renderScreen(screen) {
     case "rewards": renderRewards(); break;
     case "leaderboard": renderLeaderboard(); break;
     case "profile": renderProfile(); break;
+    case "announcements": renderAnnouncements(); break;
     default: renderLogin();
   }
 }
@@ -535,9 +536,9 @@ function renderLeaderboard() {
     <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Leaderboard</span></div></div>
     <main style="padding:8px">
       <div style="display:flex;gap:8px;margin-bottom:12px">
-        <div class="tab active">This Week</div>
-        <div class="tab">This Month</div>
-        <div class="tab">Overall</div>
+        <div class="tab active" onclick="tabLb('week')">This Week</div>
+        <div class="tab" onclick="tabLb('month')">This Month</div>
+        <div class="tab" onclick="tabLb('overall')">Overall</div>
       </div>
       <div id="lbBody"></div>
     </main>
@@ -578,10 +579,35 @@ function renderProfile() {
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span>❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span>ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
       </section>
-      <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)">🚪 Logout</button>
+      <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
     ${renderBottomNav("profile")}
   `;
+}
+
+/* ── SCREEN: Announcements ─────────────────────────────────────────── */
+function renderAnnouncements() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Announcements</span></div></div>
+    <main style="padding:8px">
+      <div id="annList"><p class="muted">Loading…</p></div>
+    </main>
+    ${renderBottomNav("announcements")}
+  `;
+  renderBottomNav("announcements");
+  api("/api/announcements").then(data => {
+    const list = $("#annList");
+    if (!list) return;
+    const rows = Array.isArray(data) ? data : [];
+    if (!rows.length) { list.innerHTML = "<p class='muted'>No announcements yet.</p>"; return; }
+    list.innerHTML = rows.map(a => `
+      <div class="card" style="padding:14px;margin:8px 0">
+        <div style="font-weight:700;margin-bottom:4px">${a.title}</div>
+        ${a.body ? `<p style="color:var(--muted);margin:0 0 6px">${a.body}</p>` : ""}
+        <div style="color:var(--muted);font-size:.8rem">${a.department ? a.department + " • " : "Campus-wide • "}${new Date(a.created_at).toLocaleString()}</div>
+      </div>
+    `).join("");
+  }).catch(() => { const l = $("#annList"); if (l) l.innerHTML = "<p class='muted'>Could not load announcements.</p>"; });
 }
 
 /* ── API ──────────────────────────────────────────────────────────────── */
@@ -894,7 +920,10 @@ async function awardDailyLogin() {
 
 /* ── LEADERBOARD ────────────────────────────────────────────────────── */
 function loadLeaderboard(period) {
-  fetch("/api/leaderboard").then(r => r.json()).then(data => {
+  let url = "/api/leaderboard";
+  if (period === "week") { const d = new Date(Date.now() - 7*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
+  else if (period === "month") { const d = new Date(Date.now() - 30*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
+  fetch(url).then(r => r.json()).then(data => {
     const body = $("#lbBody");
     if (!body) return;
     const rows = Array.isArray(data) ? data : [];
@@ -960,7 +989,12 @@ async function handleReportSubmit(e) {
   }
 }
 function tabSelect(t) {}
-function tabLb(p) { loadLeaderboard(p); }
+function tabLb(p) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  const labels = { week: "This Week", month: "This Month", overall: "Overall" };
+  document.querySelectorAll(".tab").forEach(t => { if (t.textContent.trim() === labels[p]) t.classList.add("active"); });
+  loadLeaderboard(p);
+}
 function zoomIn() {}
 function zoomOut() {}
 function locateMe() {}

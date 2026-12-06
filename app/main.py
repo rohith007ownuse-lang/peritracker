@@ -940,6 +940,48 @@ def reply_help_ticket(ht_id: int, body: ReplyIn, admin=Depends(require_admin)):
     return {"ok": True}
 
 
+# ---------- announcements (Spider Connect / campus notices) ----------
+
+class AnnouncementIn(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    body: str | None = Field(default=None, max_length=1000)
+    department_id: int | None = Field(default=None, ge=0)
+
+
+@app.get("/api/announcements")
+def list_announcements(limit: int = Query(default=30, le=100), department_id: int | None = None, user=Depends(current_user)):
+    with conn() as c:
+        q = "SELECT a.id, a.title, a.body, a.department_id, a.created_at, d.name AS department, d.short AS department_short, u.name AS author FROM announcements a LEFT JOIN departments d ON d.id = a.department_id LEFT JOIN users u ON u.id = a.author_id WHERE 1=1"
+        args = []
+        if department_id is not None:
+            q += " AND (a.department_id IS NULL OR a.department_id = ?)"
+            args.append(department_id)
+        q += " ORDER BY a.created_at DESC LIMIT ?"
+        args.append(limit)
+        rows = c.execute(q, args).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/announcements")
+def create_announcement(body: AnnouncementIn, admin=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO announcements (title, body, department_id, author_id) VALUES (?,?,?,?)",
+            (body.title.strip(), (body.body or "").strip() or None, body.department_id, admin["id"]),
+        )
+        row = c.execute("SELECT a.id, a.title, a.body, a.department_id, a.created_at, d.name AS department, d.short AS department_short FROM announcements a LEFT JOIN departments d ON d.id = a.department_id WHERE a.id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/admin/announcements/{aid}")
+def delete_announcement(aid: int, admin=Depends(require_admin)):
+    with conn() as c:
+        cur = c.execute("DELETE FROM announcements WHERE id = ?", (aid,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Announcement not found")
+    return {"ok": True}
+
+
 # ---------- leaderboard ----------
 
 @app.get("/api/leaderboard")
