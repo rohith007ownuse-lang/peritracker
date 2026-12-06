@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
     department_id INTEGER,
     faculty_id INTEGER,                     -- set for role 'faculty'
     must_change_password INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',  -- active | suspended
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (faculty_id) REFERENCES faculty(id)
 );
@@ -250,6 +251,15 @@ CREATE TABLE IF NOT EXISTS buildings (
     FOREIGN KEY (location_id) REFERENCES locations(id)
 );
 CREATE INDEX IF NOT EXISTS idx_buildings_name ON buildings(name);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
 """
 
 DEPARTMENTS = [
@@ -377,6 +387,8 @@ def _migrate(c):
         c.execute("ALTER TABLE users ADD COLUMN year TEXT")
     if "register_number" not in user_cols:
         c.execute("ALTER TABLE users ADD COLUMN register_number TEXT")
+    if "status" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
 
     # Accounts still using the seeded demo password must replace it before use.
     admin = c.execute(

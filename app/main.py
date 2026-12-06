@@ -212,6 +212,8 @@ def current_user(authorization: str | None = Header(default=None)):
 def require_ready(user=Depends(current_user)):
     if user.get("must_change_password"):
         raise HTTPException(403, "Set a new password before using Spider Tracker")
+    if user.get("status") == "suspended":
+        raise HTTPException(403, "Account suspended")
     return user
 
 
@@ -1257,6 +1259,62 @@ def campus_search(q: str = Query(default="", max_length=80)):
         for r in c.execute("SELECT id, title, body FROM announcements WHERE title LIKE ? OR body LIKE ? LIMIT 10", (like, like)):
             results.append({"type": "announcement", "id": r["id"], "title": r["title"], "subtitle": (r["body"] or "")[:80]})
     return {"results": results}
+
+
+# ---------- account management ----------
+
+@app.post("/api/forgot-password")
+def forgot_password(email: str = Query(...)):
+    import secrets as _s
+    from datetime import timedelta
+    em = email.strip().lower()
+    with conn() as c:
+        u = c.execute("SELECT id FROM users WHERE email = ?", (em,)).fetchone()
+        if not u:
+            return {"ok": True}  # don't leak existence
+        token = _s.token_urlsafe(32)
+        c.execute(
+            "INSERT INTO password_resets (token, user_id, expires_at) VALUES (?,?,?)",
+            (token, u["id"], iso(utcnow() + timedelta(minutes=30))),
+        )
+    return {"ok": True, "reset_token": token}  # in production, email this instead
+
+
+@app.post("/api/reset-password")
+def reset_password(token: str = Query(...), new_password: str = Query(...)):
+    from datetime import datetime, timezone
+    if len(new_password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    with conn() as c:
+        row = c.execute("SELECT user_id, expires_at, used FROM password_resets WHERE token = ?", (token,)).fetchone()
+        if not row or row["used"]:
+            raise HTTPException(400, "Invalid or used reset token")
+        if datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) < datetime.now(timezone.utc):
+            raise HTTPException(400, "Reset token expired")
+        h, s = hash_password(new_password)
+        c.execute("UPDATE users SET password_hash = ?, salt = ?, must_change_password = 0 WHERE id = ?", (h, s, row["user_id"]))
+        c.execute("UPDATE password_resets SET used = 1 WHERE token = ?", (token,))
+        c.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))
+    return {"ok": True}
+
+
+@app.post("/api/me/logout-all")
+def logout_all(user=Depends(require_ready)):
+    with conn() as c:
+        c.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+    return {"ok": True}
+
+
+@app.put("/api/admin/users/{user_id}/status")
+def set_user_status(user_id: int, status: str = Query(...), admin=Depends(require_admin)):
+    if status not in ("active", "suspended"):
+        raise HTTPException(400, "Invalid status")
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
+            raise HTTPException(404, "User not found")
+        c.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
+        _audit(c, admin, "set_status", "user", user_id, status)
+    return {"ok": True}
 
 
 # ---------- campus updates (approval workflow) ----------

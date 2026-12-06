@@ -597,7 +597,8 @@ async function renderAdminUsers(body) {
   const list = $("#auList");
   list.innerHTML = users.map(u => `
     <div class="card" style="padding:10px;margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <div style="flex:1"><b>${u.name}</b> <span class="muted small">${u.email}</span><br/><span class="muted small">role: ${u.role}</span></div>
+      <div style="flex:1"><b>${u.name}</b> <span class="muted small">${u.email}</span><br/><span class="muted small">role: ${u.role} · status: ${u.status || 'active'}</span></div>
+      <button class="btn ghost small" onclick="toggleUserStatus(${u.id}, '${u.status || 'active'}')">${(u.status||'active')==='active'?'Suspend':'Activate'}</button>
       <select onchange="setUserRole(${u.id}, this.value)" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
         ${["student","campus_editor","faculty","dept_admin","super_admin"].map(r => `<option value="${r}" ${r===u.role?'selected':''}>${r}</option>`).join("")}
       </select>
@@ -606,6 +607,11 @@ async function renderAdminUsers(body) {
 }
 async function setUserRole(id, role) {
   try { await api("/api/admin/users/" + id + "/role?role=" + encodeURIComponent(role), { method: "PUT" }); toast("Role updated"); }
+  catch (e) { toast("Failed: " + e.message); }
+}
+async function toggleUserStatus(id, current) {
+  const next = current === 'active' ? 'suspended' : 'active';
+  try { await api("/api/admin/users/" + id + "/status?status=" + next, { method: "PUT" }); toast("Status: " + next); await renderAdminUsers($("#adminBody")); }
   catch (e) { toast("Failed: " + e.message); }
 }
 
@@ -1197,6 +1203,7 @@ function renderProfile() {
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('adminPanel')"><span style="color:var(--accent)">🛠️</span><span style="flex:1">Admin Panel (edit everything)</span><span style="color:var(--muted)">›</span></div>
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('mapEditor')"><span style="color:var(--accent)">🗺️</span><span style="flex:1">Edit Campus Map (hotspots)</span><span style="color:var(--muted)">›</span></div>
       ` : ''}
+      <button class="btn ghost" style="width:100%;margin-top:8px" onclick="doLogoutAll()">🚪 Logout All Devices</button>
       <button class="btn ghost" style="width:100%;margin-top:16px;border-color:var(--accent);color:var(--accent)" onclick="doLogout()">🚪 Logout</button>
     </main>
     ${renderBottomNav("profile")}
@@ -1244,6 +1251,11 @@ async function api(path, opts = {}) {
   return data;
 }
 
+async function doLogoutAll() {
+  try { await api("/api/me/logout-all", { method: "POST" }); } catch (e) {}
+  doLogout();
+  toast("Logged out from all devices");
+}
 async function doLogout() {
   state.token = null; state.user = null; state.credits = 0; state.tokens = 0;
   localStorage.removeItem("st_token");
@@ -1627,7 +1639,19 @@ async function afterLogin(user) {
   await awardDailyLogin();
 }
 function showAuth(mode) { if (mode === "register") showRegister(); else showLogin(); }
-function showForgot() { toast("Password reset not available in demo"); }
+async function showForgot() {
+  const email = prompt("Enter your registered email:");
+  if (!email) return;
+  try {
+    const d = await api("/api/forgot-password?email=" + encodeURIComponent(email.trim()));
+    const token = d.reset_token;
+    if (!token) { toast("If the email exists, a reset link was sent"); return; }
+    const np = prompt("Reset token (demo): " + token + "\nNew password:");
+    if (!np) return;
+    await api("/api/reset-password?token=" + encodeURIComponent(token) + "&new_password=" + encodeURIComponent(np));
+    toast("Password reset. Please log in.");
+  } catch (e) { toast("Failed: " + e.message); }
+}
 function signInGoogle() { toast("Google sign-in not configured"); }
 function toggleAdmin() { navigate('mapEditor'); }
 function toggleFacultyPanel() {}
