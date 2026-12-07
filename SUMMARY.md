@@ -124,3 +124,24 @@ EOF
 - Admin analytics endpoint + tab: totals, counts, open suspicious, top contributors.
 - Faculty profile shows "Confirm this sighting" button using report_id from confidence engine.
 - Challenge claims tracked in `reward_challenge_claims`.
+
+
+## Repository Structure (current)
+- `app/main.py` — FastAPI app, auth, reports, confirmations, rewards, admin endpoints, analytics, confidence/default on-campus logic.
+- `app/db.py` — schema, migrations, seed data, reward rules/challenges, location refresh sync.
+- `app/gamify.py` — wallet/ledger helpers, levels, leaderboards, reputation, caps/cooldowns.
+- `app/campus.py` — campus search/helpers.
+- `static/index.html` — app shell, modals, nav.
+- `static/app.js` — screens, admin panel, rewards/profile UI, map editor, reporting, View on Map.
+- `static/style.css` — dark neon theme + background image overlay.
+- `static/sw.js` — service worker (network-first, cache v23).
+- `static/campus-map.jpg` — official campus map (931×1186).
+- `static/pasted-bg.png` — current background image.
+- `static/uploads/` — user-uploaded images.
+- `spider.db` — SQLite runtime database (gitignored).
+
+## Latest State (round 3)
+- Faculty with no recent report default to on-campus at Admin Block (location 57); all faculty show On Campus until overridden.
+- Admin map edits are persisted in DB and synced into `LOCATIONS` seed data for sharing across deployments.
+- Current background image for all screens: `static/pasted-bg.png` with 45% dark overlay.
+- Service worker cache version: v23.
