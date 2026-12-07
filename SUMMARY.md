@@ -145,3 +145,20 @@ EOF
 - Admin map edits are persisted in DB and synced into `LOCATIONS` seed data for sharing across deployments.
 - Current background image for all screens: `static/pasted-bg.png` with 45% dark overlay.
 - Service worker cache version: v23.
+
+
+## Removed Features (latest)
+- Emergency contacts/call feature removed from backend and frontend.
+- Spider Assist (AI Q&A) removed.
+- Complaints/maintenance feature removed.
+
+## Future Work / Next Updates
+- Floor-wise interactive maps and multi-floor navigation.
+- Navigation/routing between buildings.
+- Rewards: daily/weekly challenges polish, department leaderboard podium, contribution history, admin token adjustments.
+- Spider Finder 2.0: official availability status, office location, crowd reporting.
+- Lost & Found full wiring, event reminders/results publishing.
+- Advanced: classroom finder, accessibility navigation, analytics dashboard, QR markers.
+- Automated API tests, security testing, HTTPS deployment, persistent DB migration, Android (Capacitor).
+- Campus data/hotspot tuning with real PERI data.
+- Visual/UI verification and screenshots.
