@@ -416,6 +416,16 @@ CREATE TABLE IF NOT EXISTS suspicious_activities (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (reviewer_id) REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS reward_challenge_claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    challenge_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    period_key TEXT NOT NULL,
+    claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (challenge_id, user_id, period_key),
+    FOREIGN KEY (challenge_id) REFERENCES reward_challenges(id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
 """
 
 DEPARTMENTS = [
@@ -621,6 +631,16 @@ def _backfill_v2(c):
             """INSERT INTO reward_rules (activity_code, name, credits, tokens, daily_limit, cooldown_minutes, description)
                VALUES (?,?,?,?,?,?,?)""",
             rules,
+        )
+    if c.execute("SELECT COUNT(*) FROM reward_challenges").fetchone()[0] == 0:
+        c.executemany(
+            """INSERT INTO reward_challenges (code, title, challenge_type, requirement, reward_credits, active)
+               VALUES (?,?,?,?,?,1)""",
+            [
+                ("WEEKLY_CONTRIBUTOR", "Weekly Contributor", "weekly", "Submit 5 faculty reports this week", 15),
+                ("WEEKLY_VERIFIER", "Weekly Verifier", "weekly", "Confirm 3 sightings this week", 10),
+                ("DAILY_REPORTER", "Daily Reporter", "daily", "Submit 1 faculty report today", 5),
+            ],
         )
 
 

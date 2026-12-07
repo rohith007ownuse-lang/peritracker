@@ -387,6 +387,7 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
         <button class="btn small" onclick="switchAdminTab('rewards')">Rewards</button>
         <button class="btn small" onclick="switchAdminTab('transactions')">Transactions</button>
+        <button class="btn small" onclick="switchAdminTab('analytics')">Analytics</button>
         <button class="btn small" onclick="switchAdminTab('reports')">Reports</button>
         <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
         <button class="btn small" onclick="switchAdminTab('broadcast')">Broadcast</button>
@@ -409,6 +410,7 @@ async function switchAdminTab(tab) {
   else if (tab === "users") await renderAdminUsers(body);
   else if (tab === "rewards") await renderAdminRewards(body);
   else if (tab === "transactions") await renderAdminTransactions(body);
+  else if (tab === "analytics") await renderAdminAnalytics(body);
   else if (tab === "reports") await renderAdminReports(body);
   else if (tab === "audit") await renderAdminAudit(body);
   else if (tab === "broadcast") await renderAdminBroadcast(body);
@@ -694,6 +696,24 @@ async function reverseTx(id) {
     toast("Reversed");
     await renderAdminTransactions($("#adminBody"));
   } catch (e) { toast("Failed: " + e.message); }
+}
+async function renderAdminAnalytics(body) {
+  let data = {};
+  try { data = await api("/api/admin/analytics"); } catch (e) { data = {}; }
+  body.innerHTML = `
+    <h3>Analytics</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;color:var(--gold)">${data.total_credits || 0}</div><div class="muted small">Total Credits</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;color:var(--gold)">${data.total_tokens || 0}</div><div class="muted small">Total Tokens</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem">${data.users || 0}</div><div class="muted small">Students</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem">${data.reports || 0}</div><div class="muted small">Reports</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;color:var(--ok)">${data.accepted_reports || 0}</div><div class="muted small">Accepted</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem">${data.confirmations || 0}</div><div class="muted small">Confirmations</div></div>
+      <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.6rem;color:#ff2e3a">${data.open_suspicious || 0}</div><div class="muted small">Open Suspicious</div></div>
+    </div>
+    <h4>Top Contributors</h4>
+    <div>${(data.top_users || []).map(u => `<div class="card" style="padding:8px;margin-bottom:4px;display:flex;justify-content:space-between"><span>${u.name}</span><span style="color:var(--gold)">${u.credits} SP</span></div>`).join("") || "<p class='muted'>No data.</p>"}</div>
+  `;
 }
 async function renderAdminReports(body) {
   let reports = [];
@@ -1383,6 +1403,7 @@ function renderFacultyProfile(fac) {
         <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}</div>
         <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last Updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
         <button class="btn ghost small" style="width:100%;margin-top:8px">View on Campus Map</button>
+        ${lr.report_id ? `<button class="btn small" style="width:100%;margin-top:8px" onclick="confirmSighting(${lr.report_id})">Confirm this sighting (+5)</button>` : ""}
       </section>
       <section class="card" style="padding:14px;margin-top:12px">
         <div style="font-weight:700;margin-bottom:8px">Office Details</div>
@@ -1485,6 +1506,10 @@ function renderRewards() {
         </div>
       </section>
       <section class="card" style="padding:14px">
+        <h3 style="margin:0 0 8px">Challenges</h3>
+        <div id="challengeList"><p class="muted small">Loading…</p></div>
+      </section>
+      <section class="card" style="padding:14px">
         <h3 style="margin:0 0 8px">Transaction History</h3>
         <div id="rewardTx"><p class="muted small">Loading…</p></div>
       </section>
@@ -1505,11 +1530,25 @@ function renderRewards() {
   renderCredits();
   loadRewardsDetail();
 }
+async function claimChallenge(code) {
+  try {
+    const data = await api("/api/me/challenges/" + code + "/claim", { method: "POST" });
+    toast("Claimed! +" + (data.credits_awarded || 0) + " credits");
+    await loadRewardsDetail();
+  } catch (e) { toast("Failed: " + e.message); }
+}
 async function loadRewardsDetail() {
   try {
     const data = await api("/api/me/points");
     const lv = $("#levelInfo");
     if (lv && data.level) lv.textContent = (data.level.name || "New Spider") + (data.level.min != null ? " (" + data.level.min + "–" + (data.level.max ?? "∞") + " SP)" : "");
+    const cl = $("#challengeList");
+    if (cl) {
+      try {
+        const chs = await api("/api/me/challenges");
+        cl.innerHTML = chs.map(c => `<div style="padding:6px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center"><span>${c.title} (${c.progress}/${c.target})</span>${c.claimed ? '<span style="color:var(--ok)">Claimed</span>' : (c.progress >= c.target ? `<button class="btn small" onclick="claimChallenge('${c.code}')">Claim +${c.reward_credits}</button>` : '<span class="muted small">In progress</span>')}</div>`).join("") || "<p class='muted small'>No challenges.</p>";
+      } catch (e) {}
+    }
     const body = $("#rewardTx");
     if (!body) return;
     let tx = [];
@@ -1597,6 +1636,12 @@ async function toggleLeaderboardPrivacy() {
     const data = await api("/api/me/profile", { method: "PATCH", body: JSON.stringify({ hide_leaderboard: hide }) });
     state.user = data.user;
     toast(hide ? "Leaderboard hidden" : "Leaderboard visible");
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function confirmSighting(reportId) {
+  try {
+    const data = await api("/api/reports/" + reportId + "/confirm", { method: "POST" });
+    toast("Confirmed! +" + (data.credits_awarded || 0) + " credits");
   } catch (e) { toast("Failed: " + e.message); }
 }
 async function loadProfileBadges() {

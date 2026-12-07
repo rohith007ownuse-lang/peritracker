@@ -40,7 +40,7 @@ def _confidence(c, faculty_id: int):
     HLM = max(5.0, RE / 2)
     cutoff = now - timedelta(minutes=RE)
     rows = c.execute(
-        """SELECT r.user_id, r.location_id, r.observed_at, l.name AS location_name
+        """SELECT r.id, r.user_id, r.location_id, r.observed_at, l.name AS location_name
            FROM reports r JOIN locations l ON l.id = r.location_id
            WHERE r.faculty_id = ? AND r.flagged = 0 AND r.observed_at >= ?
            ORDER BY r.observed_at DESC""",
@@ -50,7 +50,7 @@ def _confidence(c, faculty_id: int):
     empty = {
         "location_id": None, "location_name": None, "observed_at": None,
         "reporters": 0, "status": "UNCONFIRMED", "score": 0.0,
-        "conflicts": 0, "age_min": None, "reasons": ["No recent reports"],
+        "conflicts": 0, "age_min": None, "report_id": None, "reasons": ["No recent reports"],
     }
     if not rows:
         return empty
@@ -67,6 +67,7 @@ def _confidence(c, faculty_id: int):
     best: dict[tuple[int, int], float] = {}
     names: dict[int, str] = {}
     latest: dict[int, str] = {}
+    latest_id: dict[int, int] = {}
     for r in rows:
         age = max(0.0, (now - datetime.fromisoformat(r["observed_at"])).total_seconds() / 60)
         freshness = 0.5 ** (age / HLM)
@@ -77,6 +78,7 @@ def _confidence(c, faculty_id: int):
             best[key] = weight
         names.setdefault(r["location_id"], r["location_name"])
         latest.setdefault(r["location_id"], r["observed_at"])
+        latest_id.setdefault(r["location_id"], r["id"])
 
     support: dict[int, float] = {}
     for (_, loc), weight in best.items():
@@ -114,6 +116,7 @@ def _confidence(c, faculty_id: int):
         "score": round(score, 2),
         "conflicts": conflicts,
         "age_min": age_min,
+        "report_id": latest_id.get(lead),
         "reasons": reasons,
     }
 
@@ -1106,6 +1109,10 @@ def admin_lost_found(status: str = "open", admin=Depends(require_admin)):
 def resolve_lost_found(lf_id: int, status: str = "resolved", admin=Depends(require_admin)):
     with conn() as c:
         c.execute("UPDATE lost_found SET status = ?, resolved_at = ? WHERE id = ?", (status, iso(utcnow()), lf_id))
+        if status == "resolved":
+            row = c.execute("SELECT user_id FROM lost_found WHERE id = ?", (lf_id,)).fetchone()
+            if row:
+                award_credit(c, row["user_id"], "LOST_FOUND_VERIFIED", None, lf_id, f"Verified lost & found #{lf_id}")
     return {"ok": True}
 
 
@@ -1513,6 +1520,33 @@ def admin_credit_transactions(user_id: int | None = None, limit: int = Query(def
     return [dict(r) for r in rows]
 
 
+@app.get("/api/admin/analytics")
+def admin_analytics(admin=Depends(require_admin)):
+    with conn() as c:
+        total_credits = c.execute("SELECT COALESCE(SUM(amount),0) FROM credit_transactions WHERE status='APPROVED'").fetchone()[0]
+        total_tokens = c.execute("SELECT COALESCE(SUM(amount),0) FROM token_transactions WHERE status='APPROVED'").fetchone()[0]
+        users = c.execute("SELECT COUNT(*) FROM users WHERE role != 'super_admin'").fetchone()[0]
+        reports = c.execute("SELECT COUNT(*) FROM reports").fetchone()[0]
+        accepted = c.execute("SELECT COUNT(*) FROM reports WHERE status='Accepted'").fetchone()[0]
+        confirmations = c.execute("SELECT COUNT(*) FROM report_verifications").fetchone()[0]
+        suspicious = c.execute("SELECT COUNT(*) FROM suspicious_activities WHERE reviewed=0").fetchone()[0]
+        top = c.execute(
+            """SELECT u.id, u.name, COALESCE(SUM(ct.amount),0) AS pts
+               FROM users u LEFT JOIN credit_transactions ct ON ct.user_id=u.id AND ct.status='APPROVED'
+               GROUP BY u.id ORDER BY pts DESC LIMIT 5"""
+        ).fetchall()
+    return {
+        "total_credits": int(total_credits or 0),
+        "total_tokens": int(total_tokens or 0),
+        "users": int(users or 0),
+        "reports": int(reports or 0),
+        "accepted_reports": int(accepted or 0),
+        "confirmations": int(confirmations or 0),
+        "open_suspicious": int(suspicious or 0),
+        "top_users": [{"id": r["id"], "name": r["name"], "credits": int(r["pts"] or 0)} for r in top],
+    }
+
+
 @app.get("/api/admin/suspicious")
 def admin_suspicious(admin=Depends(require_admin)):
     with conn() as c:
@@ -1599,6 +1633,7 @@ def register_event(event_id: int, user=Depends(require_ready)):
             c.execute("INSERT INTO event_registrations (event_id, user_id) VALUES (?,?)", (event_id, user["id"]))
         except Exception:
             raise HTTPException(409, "Already registered")
+        award_credit(c, user["id"], "EVENT_PARTICIPATION", None, event_id, f"Registered for event #{event_id}")
     return {"ok": True}
 
 
@@ -1674,6 +1709,10 @@ def update_complaint_status(complaint_id: int, status: str = Query(...), note: s
             raise HTTPException(404, "Complaint not found")
         c.execute("UPDATE complaints SET status = ?, updated_at = datetime('now') WHERE id = ?", (status, complaint_id))
         _audit(c, admin, "status", "complaint", complaint_id, status)
+        if status == "Resolved":
+            row = c.execute("SELECT user_id FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+            if row:
+                award_credit(c, row["user_id"], "FACILITY_ISSUE_ACCEPTED", None, complaint_id, f"Resolved complaint #{complaint_id}")
     return {"ok": True, "status": status}
 
 
@@ -1720,6 +1759,10 @@ def review_campus_update(update_id: int, status: str = Query(...), note: str | N
             (status, user["id"], (note or "").strip() or None, update_id),
         )
         _audit(c, user, status, "campus_update", update_id, note)
+        if status == "approved":
+            row = c.execute("SELECT user_id FROM campus_updates WHERE id = ?", (update_id,)).fetchone()
+            if row:
+                award_credit(c, row["user_id"], "CAMPUS_SUGGESTION", None, update_id, f"Approved campus update #{update_id}")
     return {"ok": True, "status": status}
 
 
@@ -1793,6 +1836,88 @@ def my_credit_history(limit: int = Query(default=50, le=200), user=Depends(curre
 def my_token_history(limit: int = Query(default=50, le=200), user=Depends(current_user)):
     with conn() as c:
         return token_history(c, user["id"], limit)
+
+
+def _period_key(ch_type: str) -> str:
+    now = utcnow()
+    if ch_type == "daily":
+        return now.date().isoformat()
+    iso = now.isocalendar()
+    return f"{iso.year}-W{iso.week}"
+
+
+def _challenge_progress(c, user_id: int, code: str, ch_type: str) -> int:
+    now = utcnow()
+    if ch_type == "daily":
+        since = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        since = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    if code == "DAILY_REPORTER" or code == "WEEKLY_CONTRIBUTOR":
+        return c.execute(
+            "SELECT COUNT(*) FROM reports WHERE user_id = ? AND submitted_at >= ?",
+            (user_id, iso(since)),
+        ).fetchone()[0]
+    if code == "WEEKLY_VERIFIER":
+        return c.execute(
+            "SELECT COUNT(*) FROM report_verifications WHERE verifier_user_id = ? AND created_at >= ?",
+            (user_id, iso(since)),
+        ).fetchone()[0]
+    return 0
+
+
+@app.get("/api/me/challenges")
+def my_challenges(user=Depends(current_user)):
+    with conn() as c:
+        challenges = c.execute("SELECT * FROM reward_challenges WHERE active = 1").fetchall()
+        out = []
+        for ch in challenges:
+            pk = _period_key(ch["challenge_type"])
+            claimed = c.execute(
+                "SELECT 1 FROM reward_challenge_claims WHERE challenge_id = ? AND user_id = ? AND period_key = ?",
+                (ch["id"], user["id"], pk),
+            ).fetchone()
+            progress = _challenge_progress(c, user["id"], ch["code"], ch["challenge_type"])
+            target = 5 if ch["code"] == "WEEKLY_CONTRIBUTOR" else (3 if ch["code"] == "WEEKLY_VERIFIER" else 1)
+            out.append({
+                "code": ch["code"],
+                "title": ch["title"],
+                "type": ch["challenge_type"],
+                "requirement": ch["requirement"],
+                "reward_credits": ch["reward_credits"],
+                "progress": int(progress),
+                "target": target,
+                "claimed": bool(claimed),
+                "period_key": pk,
+            })
+    return out
+
+
+@app.post("/api/me/challenges/{code}/claim")
+def claim_challenge(code: str, user=Depends(current_user)):
+    with conn() as c:
+        ch = c.execute("SELECT * FROM reward_challenges WHERE code = ? AND active = 1", (code,)).fetchone()
+        if not ch:
+            raise HTTPException(404, "Challenge not found")
+        pk = _period_key(ch["challenge_type"])
+        if c.execute(
+            "SELECT 1 FROM reward_challenge_claims WHERE challenge_id = ? AND user_id = ? AND period_key = ?",
+            (ch["id"], user["id"], pk),
+        ).fetchone():
+            raise HTTPException(409, "Already claimed this period")
+        progress = _challenge_progress(c, user["id"], ch["code"], ch["challenge_type"])
+        target = 5 if ch["code"] == "WEEKLY_CONTRIBUTOR" else (3 if ch["code"] == "WEEKLY_VERIFIER" else 1)
+        if progress < target:
+            raise HTTPException(400, "Challenge not completed yet")
+        try:
+            c.execute(
+                "INSERT INTO reward_challenge_claims (challenge_id, user_id, period_key) VALUES (?,?,?)",
+                (ch["id"], user["id"], pk),
+            )
+        except Exception:
+            raise HTTPException(409, "Already claimed this period")
+        amt, reason = award_credit(c, user["id"], "WEEKLY_CHALLENGE", ch["reward_credits"], None,
+                                   f"Challenge {code} ({pk})")
+    return {"ok": True, "credits_awarded": amt, "reason": reason}
 
 
 # ---------- notifications (student-facing) ----------

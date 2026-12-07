@@ -117,3 +117,10 @@ EOF
 - Endpoints: `/api/me/wallet`, `/api/me/credit-history`, `/api/me/token-history`, `/api/leaderboard/v2`, admin reward rule/transactions/suspicious endpoints.
 - Profile: PATCH `/api/me/profile` for profile_picture and hide_leaderboard.
 - Frontend: Rewards screen shows level + credit/token transaction history; Admin Panel has Rewards and Transactions tabs; daily login toast uses +2.
+
+## Additional V2.0 core (round 2)
+- Activity rewards wired: complaint resolved +5, campus update approved +10, lost & found verified +5, event registration +10.
+- Challenge system: daily/weekly challenges with progress + claim endpoint and UI.
+- Admin analytics endpoint + tab: totals, counts, open suspicious, top contributors.
+- Faculty profile shows "Confirm this sighting" button using report_id from confidence engine.
+- Challenge claims tracked in `reward_challenge_claims`.
