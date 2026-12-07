@@ -1446,6 +1446,18 @@ function renderReport() {
             </select>
           </div>
           <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">When did you see them?</label>
+            <select id="rWhen" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+              <option value="0">Just now</option>
+              <option value="5">5 min ago</option>
+              <option value="10">10 min ago</option>
+              <option value="15">15 min ago</option>
+              <option value="30">30 min ago</option>
+              <option value="45">45 min ago</option>
+              <option value="60">60 min ago</option>
+            </select>
+          </div>
+          <div style="margin-bottom:10px">
             <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Current Location</label>
             <select id="rLoc" required style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
               <option value="">Select a location</option>
@@ -2118,7 +2130,8 @@ async function handleReportSubmit(e) {
   e.preventDefault();
   if (!state.reportFaculty) { toast("Select a faculty first"); return; }
   const loc = $("#rLoc").value;
-  const mins = parseInt($("#rWhen").value || "0", 10);
+  const _rw = $("#rWhen");
+  const mins = _rw ? parseInt(_rw.value || "0", 10) : 0;
   const note = $("#rNote") ? $("#rNote").value.trim() : "";
   try {
     const data = await api("/api/reports", { method: "POST", body: JSON.stringify({ faculty_id: state.reportFaculty.id, location_id: parseInt(loc, 10), minutes_ago: mins, note: note || null }) });
