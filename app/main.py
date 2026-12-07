@@ -191,6 +191,11 @@ class LoginIn(BaseModel):
     password: str
 
 
+class ProfileIn(BaseModel):
+    profile_picture: str | None = None
+    hide_leaderboard: bool | None = None
+
+
 class PasswordIn(BaseModel):
     current_password: str
     new_password: str = Field(min_length=8, max_length=128)
@@ -261,7 +266,7 @@ def _new_session(c, user_id: int) -> str:
 
 
 def _public_user(u) -> dict:
-    keys = ("id", "name", "email", "role", "faculty_id", "must_change_password", "department_id", "year", "register_number")
+    keys = ("id", "name", "email", "role", "faculty_id", "must_change_password", "department_id", "year", "register_number", "profile_picture", "hide_leaderboard")
     return {k: u[k] for k in keys}
 
 
@@ -315,6 +320,18 @@ def logout(authorization: str | None = Header(default=None)):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return user
+
+
+@app.patch("/api/me/profile")
+def update_profile(body: ProfileIn, user=Depends(current_user)):
+    with conn() as c:
+        u = c.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if body.profile_picture is not None:
+            c.execute("UPDATE users SET profile_picture = ? WHERE id = ?", (body.profile_picture, user["id"]))
+        if body.hide_leaderboard is not None:
+            c.execute("UPDATE users SET hide_leaderboard = ? WHERE id = ?", (1 if body.hide_leaderboard else 0, user["id"]))
+        u = c.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    return {"ok": True, "user": _public_user(u)}
 
 
 @app.post("/api/me/daily-login")

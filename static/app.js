@@ -385,6 +385,8 @@ async function renderAdminPanel() {
         <button class="btn small" onclick="switchAdminTab('announcements')">Announcements</button>
         <button class="btn small" onclick="switchAdminTab('buildings')">Buildings</button>
         <button class="btn small" onclick="switchAdminTab('users')">Users & Roles</button>
+        <button class="btn small" onclick="switchAdminTab('rewards')">Rewards</button>
+        <button class="btn small" onclick="switchAdminTab('transactions')">Transactions</button>
         <button class="btn small" onclick="switchAdminTab('reports')">Reports</button>
         <button class="btn small" onclick="switchAdminTab('audit')">Audit Log</button>
         <button class="btn small" onclick="switchAdminTab('broadcast')">Broadcast</button>
@@ -405,6 +407,8 @@ async function switchAdminTab(tab) {
   else if (tab === "announcements") await renderAdminAnnouncements(body);
   else if (tab === "buildings") await renderAdminBuildings(body);
   else if (tab === "users") await renderAdminUsers(body);
+  else if (tab === "rewards") await renderAdminRewards(body);
+  else if (tab === "transactions") await renderAdminTransactions(body);
   else if (tab === "reports") await renderAdminReports(body);
   else if (tab === "audit") await renderAdminAudit(body);
   else if (tab === "broadcast") await renderAdminBroadcast(body);
@@ -624,6 +628,73 @@ async function toggleUserStatus(id, current) {
   catch (e) { toast("Failed: " + e.message); }
 }
 
+async function renderAdminRewards(body) {
+  let rules = [];
+  try { rules = await api("/api/admin/reward-rules"); } catch (e) { rules = []; }
+  body.innerHTML = `
+    <h3>Reward Rules</h3>
+    <div id="rrList">${rules.map(r => `
+      <div class="card" style="padding:10px;margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="flex:1"><b>${r.activity_code}</b> — ${r.name}<br/><span class="muted small">credits: ${r.credits} · tokens: ${r.tokens} · daily_limit: ${r.daily_limit ?? '∞'} · cooldown: ${r.cooldown_minutes ?? '∞'} min</span></div>
+        <button class="btn ghost small" onclick="toggleRewardRule('${r.activity_code}', ${!r.enabled})">${r.enabled ? 'Disable' : 'Enable'}</button>
+      </div>
+    `).join("") || "<p class='muted'>No rules.</p>"}
+    <h3 style="margin-top:14px">Manual Credit Award</h3>
+    <form onsubmit="doManualAward(event)" style="display:flex;flex-direction:column;gap:6px;max-width:420px">
+      <select id="maUser" style="padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"><option value="">Select user</option></select>
+      <input id="maAmount" type="number" min="1" placeholder="Amount" style="padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"/>
+      <input id="maActivity" type="text" placeholder="Activity (e.g. MANUAL_ADJUSTMENT)" style="padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"/>
+      <input id="maDesc" type="text" placeholder="Reason" style="padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"/>
+      <button class="btn" type="submit">Award Credits</button>
+    </form>
+  `;
+  loadAdminUsersForSelect($("#maUser"));
+}
+async function loadAdminUsersForSelect(sel) {
+  if (!sel) return;
+  let users = [];
+  try { users = await api("/api/admin/users"); } catch (e) { users = []; }
+  sel.innerHTML = '<option value="">Select user</option>' + users.map(u => `<option value="${u.id}">${u.name} (${u.email})</option>`).join("");
+}
+async function toggleRewardRule(code, enable) {
+  try {
+    await api("/api/admin/reward-rules/" + code, { method: "PUT", body: JSON.stringify({ enabled: enable }) });
+    toast("Rule updated");
+    await renderAdminRewards($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function doManualAward(event) {
+  event.preventDefault();
+  try {
+    const fd = new FormData(event.target);
+    const body = { user_id: parseInt(fd.get("maUser")), amount: parseInt(fd.get("maAmount")), activity: fd.get("maActivity") || "MANUAL_ADJUSTMENT", description: fd.get("maDesc") || "Manual admin adjustment" };
+    await api("/api/admin/credits/award", { method: "POST", body: JSON.stringify(body) });
+    toast("Awarded");
+    await renderAdminRewards($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function renderAdminTransactions(body) {
+  let rows = [];
+  try { rows = await api("/api/admin/credit-transactions?limit=200"); } catch (e) { rows = []; }
+  body.innerHTML = `
+    <h3>Credit Transactions</h3>
+    <div id="atList">${rows.map(r => `
+      <div class="card" style="padding:10px;margin-bottom:6px">
+        <div><b>${r.user_id}</b> · <b>${r.activity}</b> · ${r.transaction_type} · <b>${r.amount > 0 ? "+" : ""}${r.amount}</b> <span style="color:var(--muted)">· ${r.status}</span></div>
+        <div class="muted small">${r.description || ""} — ${r.created_at}</div>
+        ${r.status === "APPROVED" ? `<button class="btn ghost small" style="margin-top:6px" onclick="reverseTx(${r.id})">Reverse</button>` : ""}
+      </div>
+    `).join("") || "<p class='muted'>No transactions.</p>"}
+  `;
+}
+async function reverseTx(id) {
+  if (!confirm("Reverse this transaction?")) return;
+  try {
+    await api("/api/admin/credits/reverse/" + id + "?reason=admin+reversal", { method: "POST" });
+    toast("Reversed");
+    await renderAdminTransactions($("#adminBody"));
+  } catch (e) { toast("Failed: " + e.message); }
+}
 async function renderAdminReports(body) {
   let reports = [];
   try { reports = await api("/api/admin/reports"); } catch (e) { reports = []; }
@@ -1406,6 +1477,17 @@ function renderRewards() {
         </div>
         <span style="color:var(--muted)">›</span>
       </section>
+      <section class="card" style="padding:18px;margin-bottom:12px;display:flex;align-items:center;gap:12px">
+        <div style="font-size:32px">🎓</div>
+        <div>
+          <div style="color:var(--muted);font-size:.85rem">Student Level</div>
+          <div id="levelInfo" style="font-size:1.2rem;font-weight:700"></div>
+        </div>
+      </section>
+      <section class="card" style="padding:14px">
+        <h3 style="margin:0 0 8px">Transaction History</h3>
+        <div id="rewardTx"><p class="muted small">Loading…</p></div>
+      </section>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
         <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.4rem;margin-bottom:4px">🎁</div><div style="font-size:.8rem">Redeem Tokens</div></div>
         <div class="card" style="padding:12px;text-align:center"><div style="font-size:1.4rem;margin-bottom:4px">🛒</div><div style="font-size:.8rem">Rewards Store</div></div>
@@ -1421,6 +1503,25 @@ function renderRewards() {
     ${renderBottomNav("rewards")}
   `;
   renderCredits();
+  loadRewardsDetail();
+}
+async function loadRewardsDetail() {
+  try {
+    const data = await api("/api/me/points");
+    const lv = $("#levelInfo");
+    if (lv && data.level) lv.textContent = (data.level.name || "New Spider") + (data.level.min != null ? " (" + data.level.min + "–" + (data.level.max ?? "∞") + " SP)" : "");
+    const body = $("#rewardTx");
+    if (!body) return;
+    let tx = [];
+    try { tx = await api("/api/me/credit-history?limit=50"); } catch (e) {}
+    try {
+      const txs = await api("/api/me/token-history?limit=20");
+      if (Array.isArray(txs) && txs.length) tx = tx.concat(txs);
+    } catch (e) {}
+    body.innerHTML = tx.length
+      ? tx.map(t => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>${t.activity}${t.description ? " — " + t.description : ""}</span><span style="color:var(--gold)">${t.amount > 0 ? "+" : ""}${t.amount}</span></div>`).join("")
+      : '<p class="muted small">No transactions yet.</p>';
+  } catch (e) {}
 }
 // Screen 11: Leaderboard
 function showLeaderboard() {
@@ -1458,7 +1559,7 @@ function renderProfile() {
     <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">My Profile</span></div><span style="font-size:1.2rem">✏️</span></div>
     <main style="padding:8px">
       <section style="text-align:center;padding:16px 0">
-        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden;border:2px solid var(--accent)"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden;border:2px solid var(--accent)"><img src="${u.profile_picture || "/static/images/default-avatar.png"}" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
         <h1 style="margin:0;font-size:1.25rem">${name}</h1>
         <p style="color:var(--muted);margin:4px 0;font-size:.85rem">Reg. No: ${reg}</p>
         <p style="color:var(--muted);margin:0;font-size:.85rem">${dept} • ${year}</p>
@@ -1489,6 +1590,14 @@ function renderProfile() {
     ${renderBottomNav("profile")}
   `;
   loadProfileBadges();
+}
+async function toggleLeaderboardPrivacy() {
+  try {
+    let hide = state.user ? !state.user.hide_leaderboard : true;
+    const data = await api("/api/me/profile", { method: "PATCH", body: JSON.stringify({ hide_leaderboard: hide }) });
+    state.user = data.user;
+    toast(hide ? "Leaderboard hidden" : "Leaderboard visible");
+  } catch (e) { toast("Failed: " + e.message); }
 }
 async function loadProfileBadges() {
   try {

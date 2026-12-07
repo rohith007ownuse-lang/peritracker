@@ -102,3 +102,18 @@ Tabs: Faculty, Departments, Announcements, Buildings, Users & Roles, Audit Log, 
 ## Git
 - Branch: main. Latest commits through Phase 8/9 work (events, complaints, alerts, assist, badges).
 EOF
+
+## V2.0 – Credits, Rewards & Application Rules (implemented core)
+- Dual currencies: Spider Credits (SP) and Spider Tokens (ST). Separate ledgers (`credit_transactions`, `token_transactions`); tokens are never auto-converted from credits.
+- `student_wallets` stores credits, tokens and reputation per user.
+- `reward_rules` table stores configurable values (activity code, credits, tokens, enabled, daily_limit, cooldown_minutes, description); admin endpoints to list/update rules, manually award credits, reverse transactions.
+- Report status flow: Pending → Confirmed/Disputed/Expired, Accepted at HIGH confidence; independent confirmation endpoint (`POST /api/reports/{id}/confirm`, cannot confirm own report).
+- Credits: first reporter +10 (FACULTY_REPORT_ACCEPTED), corroborating reports +5 (REPORT_CONFIRMATION); daily caps/cooldowns enforced; duplicates blocked by unique (user_id, activity, reference_id).
+- Daily login: +2 credits (DAILY_LOGIN rule, daily_limit 2, cooldown 1440 min).
+- Suspicious activity detection: >=5 reports within 60s flags user.
+- Credit reversal: negative ledger transaction, original marked REVERSED.
+- Reputation updated on accepted reports/valid confirmations.
+- V2 leaderboards: `/api/leaderboard/v2?period=all|week|month&department_id=...`; hide_leaderboard per user.
+- Endpoints: `/api/me/wallet`, `/api/me/credit-history`, `/api/me/token-history`, `/api/leaderboard/v2`, admin reward rule/transactions/suspicious endpoints.
+- Profile: PATCH `/api/me/profile` for profile_picture and hide_leaderboard.
+- Frontend: Rewards screen shows level + credit/token transaction history; Admin Panel has Rewards and Transactions tabs; daily login toast uses +2.
