@@ -1402,7 +1402,7 @@ function renderFacultyProfile(fac) {
         <div style="font-weight:700;margin-bottom:8px">Current Location</div>
         <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}</div>
         <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last Updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
-        <button class="btn ghost small" style="width:100%;margin-top:8px">View on Campus Map</button>
+        <button class="btn ghost small" style="width:100%;margin-top:8px" onclick="viewOnMap(${lr.location_id || 57})">View on Campus Map</button>
         ${lr.report_id ? `<button class="btn small" style="width:100%;margin-top:8px" onclick="confirmSighting(${lr.report_id})">Confirm this sighting (+5)</button>` : ""}
       </section>
       <section class="card" style="padding:14px;margin-top:12px">
@@ -2164,7 +2164,16 @@ function setMapFilter(cat) {
 function zoomIn() {}
 function zoomOut() {}
 function locateMe() {}
-function viewOnMap() { navigate("map"); }
+async function viewOnMap(locId) {
+  navigate("map");
+  if (!locId) return;
+  await new Promise(r => setTimeout(r, 120));
+  try {
+    const locs = await api("/api/locations");
+    const loc = locs.find(l => l.id === locId);
+    if (loc) await showMapDetail(loc.id, loc.name);
+  } catch (e) {}
+}
 function contactFaculty(kind) { toast(kind + " not available in demo"); }
 function doLogoutSafe() { doLogout(); }
 

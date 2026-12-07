@@ -48,9 +48,9 @@ def _confidence(c, faculty_id: int):
     ).fetchall()
 
     empty = {
-        "location_id": None, "location_name": None, "observed_at": None,
-        "reporters": 0, "status": "UNCONFIRMED", "score": 0.0,
-        "conflicts": 0, "age_min": None, "report_id": None, "reasons": ["No recent reports"],
+        "location_id": 57, "location_name": "Admin Block", "observed_at": iso(utcnow()),
+        "reporters": 0, "status": "MEDIUM", "score": 0.5,
+        "conflicts": 0, "age_min": 0.0, "report_id": None, "reasons": ["Default campus presence (no recent report)"],
     }
     if not rows:
         return empty
