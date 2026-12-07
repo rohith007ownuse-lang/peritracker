@@ -133,9 +133,6 @@ function renderScreen(screen) {
     case "adminPanel": renderAdminPanel(); break;
     case "campusUpdates": renderCampusUpdates(); break;
     case "notifications": renderNotifications(); break;
-    case "assistant": renderAssistant(); break;
-    case "complaints": renderComplaints(); break;
-    case "emergency": renderEmergency(); break;
     case "events": renderEvents(); break;
     default: renderLogin();
   }
@@ -938,7 +935,7 @@ async function renderAdminBroadcast(body) {
       <input id="bcTitle" placeholder="Title" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
       <textarea id="bcBody" placeholder="Message" rows="3" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
       <select id="bcKind" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
-        <option value="info">Info</option><option value="alert">Alert</option><option value="emergency">Emergency</option>
+        <option value="info">Info</option><option value="alert">Alert</option>
       </select>
       <button class="btn small" onclick="sendBroadcast()">Send to All Users</button>
     </div>
@@ -951,104 +948,6 @@ async function sendBroadcast() {
     const k = $("#bcKind").value;
     await api("/api/admin/notifications/broadcast?title=" + encodeURIComponent(t) + "&body=" + encodeURIComponent(b) + "&kind=" + k, { method: "POST" });
     toast("Broadcast sent");
-  } catch (e) { toast("Failed: " + e.message); }
-}
-
-async function renderAssistant() {
-  const app = $("#app");
-  app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Spider Assist</span></div></div>
-    <main style="padding:12px">
-      <div style="display:flex;gap:6px;margin-bottom:10px">
-        <input id="asQ" placeholder="Ask about campus…" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
-        <button class="btn small" onclick="askAssistant()">Ask</button>
-      </div>
-      <div id="asAns" class="card" style="padding:12px;min-height:60px"><p class="muted">Answers come from approved campus data.</p></div>
-    </main>
-  `;
-  renderBottomNav("home");
-  $("#asQ").addEventListener("keydown", e => { if (e.key === "Enter") askAssistant(); });
-}
-async function askAssistant() {
-  const q = $("#asQ").value.trim();
-  if (!q) return;
-  const box = $("#asAns");
-  box.innerHTML = "<p class='muted'>Thinking…</p>";
-  try {
-    const d = await api("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question: q }) });
-    box.innerHTML = `<pre style="white-space:pre-wrap;margin:0;font-family:inherit">${d.answer}</pre>`;
-  } catch (e) { box.innerHTML = "<p class='muted'>Failed: " + e.message + "</p>"; }
-}
-
-async function renderComplaints() {
-  const app = $("#app");
-  const isAdm = isAdmin();
-  let locs = [];
-  try { locs = await api("/api/locations"); } catch (e) { locs = []; }
-  const locOpts = `<option value="">— none —</option>` + locs.map(l => `<option value="${l.id}">${l.name}</option>`).join("");
-  app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Complaints</span></div></div>
-    <main style="padding:12px">
-      <section class="panel" style="margin-bottom:12px">
-        <h3 style="margin:0 0 8px">Submit a Complaint</h3>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <input id="cpTitle" placeholder="Title" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
-          <textarea id="cpDesc" placeholder="Description" rows="3" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)"></textarea>
-          <select id="cpCat" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
-            <option value="facility">Facility</option><option value="electrical">Electrical</option><option value="water">Water</option><option value="furniture">Furniture</option><option value="other">Other</option>
-          </select>
-          <select id="cpLoc" style="padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card2);color:var(--text)">${locOpts}</select>
-          <button class="btn small" onclick="submitComplaint()">Submit</button>
-        </div>
-      </section>
-      <section class="panel">
-        <h3 style="margin:0 0 8px">${isAdm ? 'All Complaints' : 'My Complaints'}</h3>
-        <div id="cpList"><p class="muted">Loading…</p></div>
-      </section>
-    </main>
-  `;
-  renderBottomNav("home");
-  await loadComplaints();
-}
-async function loadComplaints() {
-  try {
-    const data = await api("/api/complaints");
-    const isAdm = isAdmin();
-    const list = $("#cpList");
-    list.innerHTML = (data || []).map(c => `
-      <div class="card" style="padding:10px;margin-bottom:6px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <b>${c.title}</b>
-          <span style="margin-left:auto;font-size:.75rem;padding:2px 6px;border-radius:4px;background:var(--gold);color:#000">${c.status}</span>
-        </div>
-        <p class="muted small" style="margin:4px 0">${c.description || ''}</p>
-        <div class="muted small">${c.category} · ${c.location_name || '—'} · by ${c.author} · ${c.created_at}</div>
-        ${isAdm ? `
-          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-            ${["Under Review","Assigned","In Progress","Resolved"].map(s => `<button class="btn ghost small" onclick="updateComplaintStatus(${c.id},'${s}')">${s}</button>`).join("")}
-          </div>` : ''}
-      </div>
-    `).join("") || "<p class='muted'>No complaints.</p>";
-  } catch (e) { toast("Failed: " + e.message); }
-}
-async function submitComplaint() {
-  try {
-    await api("/api/complaints", { method: "POST", body: JSON.stringify({
-      title: $("#cpTitle").value.trim(),
-      description: $("#cpDesc").value.trim() || null,
-      category: $("#cpCat").value,
-      location_id: $("#cpLoc").value ? Number($("#cpLoc").value) : null,
-    })});
-    toast("Submitted");
-    $("#cpTitle").value = ""; $("#cpDesc").value = "";
-    await loadComplaints();
-  } catch (e) { toast("Failed: " + e.message); }
-}
-async function updateComplaintStatus(id, status) {
-  try {
-    await api("/api/admin/complaints/" + id + "/status?status=" + encodeURIComponent(status), { method: "PUT" });
-    toast("Updated");
-    await loadComplaints();
   } catch (e) { toast("Failed: " + e.message); }
 }
 
@@ -1099,36 +998,6 @@ function showCreateEvent() {
   const loc = prompt("Location:");
   api("/api/admin/events", { method: "POST", body: JSON.stringify({ title: title.trim(), description: desc ? desc.trim() : null, start_at: start ? start.trim() : null, location: loc ? loc.trim() : null }) })
     .then(() => { toast("Created"); loadEvents(); }).catch(e => toast("Failed: " + e.message));
-}
-
-async function renderEmergency() {
-  const app = $("#app");
-  app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Emergency</span></div></div>
-    <main style="padding:12px"><div id="emList"><p class="muted">Loading…</p></div></main>
-  `;
-  renderBottomNav("home");
-  try {
-    const data = await api("/api/emergency");
-    localStorage.setItem("st_emergency", JSON.stringify(data));
-    const list = $("#emList");
-    list.innerHTML = data.map(e => `
-      <div class="card" style="padding:12px;margin-bottom:8px">
-        <div style="font-weight:700">${e.label}</div>
-        <div style="color:var(--accent);font-size:1.1rem;margin-top:4px">${e.value}</div>
-        <div class="muted small">${e.kind}</div>
-      </div>
-    `).join("") || "<p class='muted'>No contacts.</p>";
-  } catch (e) {
-    // offline fallback
-    const cached = localStorage.getItem("st_emergency");
-    if (cached) {
-      const data = JSON.parse(cached);
-      $("#emList").innerHTML = data.map(e => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="font-weight:700">${e.label}</div><div style="color:var(--accent);font-size:1.1rem;margin-top:4px">${e.value}</div></div>`).join("");
-    } else {
-      $("#emList").innerHTML = "<p class='muted'>Offline and no cached info.</p>";
-    }
-  }
 }
 
 async function renderMapEditor() {
@@ -1820,18 +1689,6 @@ function loadHomeData() {
         <div class="card" onclick="navigate('map')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🗺️</div>
           <div><div style="font-weight:700;font-size:.95rem">Campus Map</div><div style="color:var(--muted);font-size:.8rem">Navigate Campus</div></div>
-        </div>
-        <div class="card" onclick="navigate('assistant')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
-          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🤖</div>
-          <div><div style="font-weight:700;font-size:.95rem">Spider Assist</div><div style="color:var(--muted);font-size:.8rem">Ask anything</div></div>
-        </div>
-        <div class="card" onclick="navigate('complaints')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
-          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🔧</div>
-          <div><div style="font-weight:700;font-size:.95rem">Complaints</div><div style="color:var(--muted);font-size:.8rem">Report issues</div></div>
-        </div>
-        <div class="card" onclick="navigate('emergency')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
-          <div style="width:40px;height:40px;border-radius:10px;background:#ef4444;display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🚨</div>
-          <div><div style="font-weight:700;font-size:.95rem">Emergency</div><div style="color:var(--muted);font-size:.8rem">Contacts & info</div></div>
         </div>
         <div class="card" onclick="navigate('events')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📅</div>
