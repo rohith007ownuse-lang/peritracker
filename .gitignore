@@ -29,3 +29,18 @@ Thumbs.db
 
 # User uploads
 static/uploads/
+.firebase/
+
+# Virtual envs
+.venv*/
+.venv312/
+
+# Mobile builds and local SDK paths
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+ios/App/Pods/
+ios/App/build/
+*.apk

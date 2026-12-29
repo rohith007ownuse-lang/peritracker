@@ -1,0 +1,12 @@
+{
+  "appId": "com.peritracker.app",
+  "appName": "PeriTracker",
+  "webDir": "capacitor_public",
+  "server": {
+    "url": "https://peritracker-6f51b.web.app",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

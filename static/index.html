@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <meta name="theme-color" content="#050507">
-<meta name="description" content="Spider Tracker - Student-Powered Campus Navigation">
+<meta name="description" content="PeriTracker - Student-Powered Campus Navigation">
 <link rel="manifest" href="/static/manifest.json">
 <link rel="icon" href="/static/images/spider-icon.jpg">
-<title>Spider Tracker</title>
+<title>PeriTracker</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -99,7 +99,7 @@
 <div id="pwModal" class="modal" hidden>
   <div class="sheet">
     <h2>Change Password</h2>
-    <form id="pwForm">
+    <form id="pwForm" onsubmit="handlePwSubmit(event);return false;">
       <div style="margin:8px 0">
         <label style="display:block;margin-bottom:4px;color:var(--muted)">Current password</label>
         <input id="pwOld" type="password" required />
@@ -121,11 +121,12 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=17"></script>
+<script>window.PERITRACKER_API_BASE = "https://peritracker-api.onrender.com";</script>
+<script src="/static/app.js?v=23"></script>
 <script>
   // Service Worker registration
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/static/sw.js?v=39").catch(() => {});
   }
 </script>
 </body>

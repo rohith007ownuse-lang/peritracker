@@ -1,5 +1,8 @@
 "use strict";
 
+/* Backend URL. Firebase Hosting serves this file; the API runs on Render. */
+const API_BASE = (window.PERITRACKER_API_BASE || "").replace(/\/$/, "");
+
 /* ── THEME ────────────────────────────────────────────────────────────── */
 document.documentElement.style.setProperty(
   "--bg",
@@ -52,8 +55,8 @@ const state = {
   reportFaculty: null,
   selectedLoc: null,
   mapFilter: "all",
+  searchFilter: "all",
   admin: false,
-  showGoogle: false,
 };
 
 /* ── HELPERS ──────────────────────────────────────────────────────────── */
@@ -69,6 +72,12 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 function $(id) { return document.getElementById(String(id).replace(/^#/, "")); }
+function avatarHTML(src, name, size, extra="") {
+  const initials = (name||"").trim().split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase() || "?";
+  const sz = size + "px";
+  const fs = Math.round(size*0.4);
+  return `<div style="width:${sz};height:${sz};border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:${fs}px;overflow:hidden;position:relative;${extra}"><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">${initials}</span><img src="${src||'/static/images/default-avatar.png'}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" alt="${name||''}" onerror="this.style.display='none'" /></div>`;
+}
 function toast(msg) {
   const t = $("#toast");
   if (!t) {
@@ -128,6 +137,9 @@ function renderScreen(screen) {
     case "rewards": renderRewards(); break;
     case "leaderboard": renderLeaderboard(); break;
     case "profile": renderProfile(); break;
+    case "activity": renderActivity(); break;
+    case "lostFound": renderLostFound(); break;
+    case "helpDesk": renderHelpDesk(); break;
     case "announcements": renderAnnouncements(); break;
     case "mapEditor": renderMapEditor(); break;
     case "adminPanel": renderAdminPanel(); break;
@@ -171,12 +183,12 @@ function showLogin() {
 }
 function renderLogin() {
   $("app").innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span></div></div>
     <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
       <section class="panel" id="authPanel" style="width:100%;max-width:420px">
         <div style="text-align:center;margin-bottom:16px">
           <div style="font-size:28px;margin-bottom:6px">🕷️</div>
-          <h2 style="margin:0">SPIDER TRACKER</h2>
+          <h2 style="margin:0">PERITRACKER</h2>
         </div>
         <h2 style="margin:0 0 4px">Welcome Back!</h2>
         <p class="muted small" style="margin:0 0 16px">Sign in to continue</p>
@@ -193,8 +205,6 @@ function renderLogin() {
           <button type="submit" class="btn" style="width:100%">Login →</button>
           <p class="muted small" style="margin:12px 0;text-align:center"><a href="#" onclick="showForgot()">Forgot Password?</a></p>
           <p class="muted small" style="margin:4px 0;text-align:center">No account? <a href="#" onclick="showRegister()">Sign up</a></p>
-          <div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;height:1px;background:var(--line)"></div><span class="muted small">or</span><div style="flex:1;height:1px;background:var(--line)"></div></div>
-          <button type="button" class="btn join" style="width:100%" onclick="signInGoogle()"><span style="margin-right:8px">G</span>Continue with Google</button>
         </form>
         <p class="muted small" style="margin-top:12px;text-align:center" id="authErr"></p>
       </section>
@@ -211,15 +221,15 @@ function showRegister() {
 }
 function renderRegister() {
   $("app").innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span></div></div>
     <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
       <section class="panel" id="authPanel" style="width:100%;max-width:420px">
         <div style="text-align:center;margin-bottom:16px">
           <div style="font-size:28px;margin-bottom:6px">🕷️</div>
-          <h2 style="margin:0">SPIDER TRACKER</h2>
+          <h2 style="margin:0">PERITRACKER</h2>
         </div>
         <h2 style="margin:0 0 4px">Create Account</h2>
-        <p class="muted small" style="margin:0 0 16px">Join the Spider Tracker community</p>
+        <p class="muted small" style="margin:0 0 16px">Join the PeriTracker community</p>
         <form id="authForm">
           <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">👤</span><input id="aName" placeholder="Full Name" required style="padding-left:36px" /></div>
           <div style="position:relative;margin-bottom:10px"><span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)">🪪</span><input id="aRegNo" placeholder="Register Number" required style="padding-left:36px" /></div>
@@ -250,16 +260,38 @@ function renderHome() {
   $("app").innerHTML = `
     <div class="top">
       <div style="display:flex;align-items:center;gap:10px">
-        <div style="width:40px;height:40px;border-radius:50%;background:var(--card2);overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="avatar"/></div>
+        ${avatarHTML((state.user||{}).profile_picture, name, 40)}
         <div>
           <div style="font-weight:700">Hello, ${name}! 🔥</div>
           <div style="color:var(--muted);font-size:.85rem">${dept} • ${year}</div>
+          <div style="color:var(--gold);font-size:.8rem;font-weight:600">Credits: ${state.credits || 0}</div>
         </div>
       </div>
-      <button class="btn ghost small" onclick="navigate('notifications')" style="position:relative;font-size:1.3rem">🔔</button>
+      <button class="btn ghost small" onclick="navigate('notifications')" style="position:relative;font-size:1.3rem">🔔<span id="unreadBadge" style="position:absolute;top:-4px;right:-4px;background:var(--accent);color:#fff;font-size:.65rem;border-radius:999px;min-width:16px;height:16px;display:flex;align-items:center;justify-content:center;padding:0 4px">0</span></button>
     </div>
     <main>
       <div id="homeBanner"></div>
+      <section id="rewardsOverview" class="card" style="padding:14px;margin-bottom:12px;border:1px solid var(--accent)">
+        <div style="font-weight:700;margin-bottom:8px">🕷️ Spider Rewards</div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
+          <div><span style="color:var(--muted);font-size:.8rem">Spider Credits</span><div id="ovCredits" style="font-weight:700;color:var(--gold)">—</div></div>
+          <div><span style="color:var(--muted);font-size:.8rem">Spider Tokens</span><div id="ovTokens" style="font-weight:700;color:var(--ok)">—</div></div>
+          <div><span style="color:var(--muted);font-size:.8rem">Spider Level</span><div id="ovLevel">—</div></div>
+          <div><span style="color:var(--muted);font-size:.8rem">Current Rank</span><div id="ovRank">#--</div></div>
+          <div style="grid-column:1/-1"><span style="color:var(--muted);font-size:.8rem">Contribution Streak</span><div id="ovStreak">0 days</div></div>
+        </div>
+        <div style="margin-top:8px">
+          <div style="height:8px;background:var(--card2);border-radius:4px;overflow:hidden"><div id="ovProgress" style="height:100%;width:0%;background:var(--accent);transition:width .3s"></div></div>
+          <div id="ovProgressLabel" style="font-size:.75rem;color:var(--muted);margin-top:4px">Progress to next level</div>
+        </div>
+      </section>
+      <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" id="searchFilters">
+        <div class="chip active" data-filter="all" onclick="setSearchFilter('all',this)">All</div>
+        <div class="chip" data-filter="faculty" onclick="setSearchFilter('faculty',this)">Faculty</div>
+        <div class="chip" data-filter="location" onclick="setSearchFilter('location',this)">Locations</div>
+        <div class="chip" data-filter="department" onclick="setSearchFilter('department',this)">Departments</div>
+        <div class="chip" data-filter="announcement" onclick="setSearchFilter('announcement',this)">Announcements</div>
+      </div>
       <div style="margin-bottom:10px;display:flex;gap:6px">
         <input id="homeSearch" placeholder="Search campus (buildings, rooms, faculty, depts…)" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" oninput="debounceSearch()" />
       </div>
@@ -267,7 +299,7 @@ function renderHome() {
       <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
         <div style="font-size:32px">🕷️</div>
         <div>
-          <div style="font-weight:700">SPIDER TRACKER</div>
+          <div style="font-weight:700">PERITRACKER</div>
           <div style="color:var(--muted);font-size:.85rem">Find • Report • Locate</div>
           <div style="color:var(--accent);font-weight:700;font-size:.85rem">Earn Spider Credits</div>
         </div>
@@ -295,7 +327,296 @@ function renderHome() {
     `).join("");
   }
   loadHomeData();
+  updateUnreadBadge();
+  loadHomeRewards();
 }
+async function loadHomeRewards() {
+  try {
+    const d = await api("/api/me/points");
+    state.credits = d.credits || state.credits || 0;
+    state.tokens = d.tokens || state.tokens || 0;
+    const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+    set("#ovCredits", (d.credits || 0) + " SP");
+    set("#ovTokens", (d.tokens || 0) + " ST");
+    set("#ovLevel", (d.level && d.level.name) || "New Spider");
+    set("#ovRank", d.rank ? "#" + d.rank : "#--");
+    set("#ovStreak", ((d.stats && d.stats.active_days) || 0) + " days");
+    const lvl = d.level || {};
+    const min = lvl.min || 0; const max = lvl.max;
+    const cred = d.credits || 0;
+    let pct = 0; let label = "Top level reached";
+    if (max != null) { pct = Math.min(100, Math.max(0, ((cred - min) / (max - min + 1)) * 100)); label = cred + " / " + max + " SP to next level"; }
+    const bar = $("#ovProgress"); if (bar) bar.style.width = pct + "%";
+    const lab = $("#ovProgressLabel"); if (lab) lab.textContent = label;
+    renderCredits();
+  } catch (e) {}
+}
+async function updateUnreadBadge() {
+  try {
+    const data = await api("/api/me/notifications");
+    const unread = Array.isArray(data) ? data.filter(n=>!n.read).length : 0;
+    const b = $("#unreadBadge");
+    if (b) b.textContent = unread;
+  } catch (e) {}
+}
+function showAccountSettings() {
+  const old = document.getElementById("settingsModal");
+  if (old) old.remove();
+  const m = document.createElement("div");
+  m.id = "settingsModal";
+  m.className = "modal";
+  m.innerHTML = `
+    <div class="sheet">
+      <h2>Account Settings</h2>
+      <div style="display:grid;gap:8px;margin:12px 0">
+        <button class="btn ghost" style="width:100%" onclick="document.getElementById('settingsModal').remove();document.getElementById('pwModal').hidden=false">Change Password</button>
+        <button class="btn ghost" style="width:100%" onclick="changeProfileName()">Change Name</button>
+        <button class="btn ghost" style="width:100%" onclick="changeProfilePicture()">Change Profile Picture</button>
+        <button class="btn ghost" style="width:100%" onclick="toggleLeaderboardPrivacy()">Toggle Leaderboard Privacy</button>
+      </div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="document.getElementById('settingsModal').remove()">Close</button>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+async function changeProfileName() {
+  const name = prompt("Enter your new name:", (state.user && state.user.name) || "");
+  if (name === null) return;
+  try {
+    const data = await api("/api/me/profile", { method: "PATCH", body: JSON.stringify({ name: name.trim() }) });
+    if (data.user) state.user = data.user;
+    toast("Name updated");
+    renderProfile();
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function changeProfilePicture() {
+  const url = prompt("Enter image URL for your profile picture:");
+  if (url === null) return;
+  try {
+    const data = await api("/api/me/profile", { method: "PATCH", body: JSON.stringify({ profile_picture: url.trim() || null }) });
+    if (data.user) state.user = data.user;
+    toast("Profile picture updated");
+    renderProfile();
+  } catch (e) { toast("Failed: " + e.message); }
+}
+async function handlePwSubmit(e) {
+  e.preventDefault();
+  const oldP = $("#pwOld").value;
+  const newP = $("#pwNew").value;
+  const newP2 = $("#pwNew2").value;
+  const err = $("#pwErr");
+  if (err) err.textContent = "";
+  if (newP !== newP2) { if (err) err.textContent = "Passwords do not match"; return; }
+  try {
+    await api("/api/me/password", { method: "POST", body: JSON.stringify({ current_password: oldP, new_password: newP }) });
+    toast("Password updated");
+    document.getElementById("pwModal").hidden = true;
+  } catch (e2) { if (err) err.textContent = e2.message; }
+}
+function showAbout() {
+  const old = document.getElementById("aboutModal");
+  if (old) old.remove();
+  const m = document.createElement("div");
+  m.id = "aboutModal";
+  m.className = "modal";
+  m.innerHTML = `
+    <div class="sheet">
+      <h2>About PeriTracker</h2>
+      <p style="color:var(--muted);font-size:.9rem;margin:8px 0">PeriTracker is a student-powered campus faculty finder. Find faculty, report sightings, earn Spider Credits, and stay updated with campus announcements.</p>
+      <div style="margin:8px 0;font-size:.85rem">
+        <div><b>Version:</b> 1.0</div>
+        <div><b>Developer:</b> Rohith</div>
+        <div><b>Instagram:</b> <a href="https://www.instagram.com/rohithinnit/" target="_blank" style="color:var(--accent)">https://www.instagram.com/rohithinnit/</a></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn" style="flex:1" onclick="document.getElementById('aboutModal').remove()">Close</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+/* ── Spider Activity Centre ─────────────────────────────────────────── */
+function showActivity() { renderScreen("activity"); renderBottomNav("activity"); }
+async function renderActivity() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Spider Activity Centre</span></div></div>
+    <main style="padding:8px"><p class="muted small">Loading…</p></main>
+    ${renderBottomNav("activity")}
+  `;
+  try {
+    const [reports, badges, credits, updates, points] = await Promise.all([
+      api("/api/me/reports").catch(() => []),
+      api("/api/me/badges").catch(() => []),
+      api("/api/me/credit-history?limit=20").catch(() => []),
+      api("/api/campus-updates").catch(() => []),
+      api("/api/me/points").catch(() => ({})),
+    ]);
+    const trust = (points && points.reputation) || 0;
+    const rep = Array.isArray(reports) ? reports : [];
+    const awaiting = rep.filter(r => r.status === "Pending" || r.status === "Confirmed");
+    const accepted = rep.filter(r => r.status === "Accepted");
+    const rejected = rep.filter(r => r.status === "Disputed" || r.status === "Expired" || r.flagged === 1);
+    const earned = (Array.isArray(credits) ? credits : []).reduce((s, t) => s + (t.amount > 0 ? t.amount : 0), 0);
+    const earnedBadges = (Array.isArray(badges) ? badges : []).filter(b => b.earned);
+    const pendingUpdates = (Array.isArray(updates) ? updates : []).filter(u => u.status === "pending");
+    state._activityReports = rep;
+    state._activityBadges = earnedBadges;
+    state._activityCredits = earned;
+    state._activityUpdates = pendingUpdates;
+    const row = r => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:.85rem"><span>${r.faculty} at ${r.location}</span><span style="color:var(--muted)">${r.status || "Pending"}</span></div>`;
+    const filterReports = (period) => {
+      const now = new Date();
+      return rep.filter(r => {
+        const d = new Date(r.submitted_at);
+        if (period === "today") return d.toDateString() === now.toDateString();
+        if (period === "week") return (now - d) <= 7*24*60*60*1000;
+        if (period === "month") return (now - d) <= 30*24*60*60*1000;
+        return true;
+      });
+    };
+    state._activityFilterReports = filterReports;
+    const renderReportList = (period) => {
+      const filtered = filterReports(period);
+      const awaiting = filtered.filter(r => r.status === "Pending" || r.status === "Confirmed");
+      const accepted = filtered.filter(r => r.status === "Accepted");
+      const rejected = filtered.filter(r => r.status === "Disputed" || r.status === "Expired" || r.flagged === 1);
+      $("#actSubmitted").textContent = filtered.length;
+      $("#actAwaiting").textContent = awaiting.length;
+      $("#actAccepted").textContent = accepted.length;
+      $("#actRejected").textContent = rejected.length;
+      const box = $("#actReports");
+      if (box) box.innerHTML = filtered.length ? filtered.slice(0, 15).map(row).join("") : '<p class="muted small">No reports in this period.</p>';
+    };
+    state._renderActivityList = renderReportList;
+    $("app").innerHTML = `
+      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Spider Activity Centre</span></div></div>
+      <main style="padding:8px">
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <div class="chip active" onclick="filterActivity('all',this)">All</div>
+          <div class="chip" onclick="filterActivity('today',this)">Today</div>
+          <div class="chip" onclick="filterActivity('week',this)">This Week</div>
+          <div class="chip" onclick="filterActivity('month',this)">This Month</div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
+          <div class="card" style="padding:10px;text-align:center"><div id="actSubmitted" style="font-weight:700">${rep.length}</div><div class="muted small">Submitted reports</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div id="actAwaiting" style="font-weight:700;color:var(--warn)">${awaiting.length}</div><div class="muted small">Awaiting verification</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div id="actAccepted" style="font-weight:700;color:var(--ok)">${accepted.length}</div><div class="muted small">Accepted contributions</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div id="actRejected" style="font-weight:700;color:var(--accent)">${rejected.length}</div><div class="muted small">Rejected / expired</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div style="font-weight:700;color:var(--gold)">+${earned} SP</div><div class="muted small">Credits earned (recent)</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div style="font-weight:700">${earnedBadges.length}</div><div class="muted small">Achievements</div></div>
+          <div class="card" style="padding:10px;text-align:center"><div style="font-weight:700;color:var(--ok)">${trust}</div><div class="muted small">Trust Score</div></div>
+        </div>
+        <section class="card" style="padding:12px;margin-bottom:10px"><h3 style="margin:0 0 6px">My Reports</h3><div id="actReports">${rep.length ? rep.slice(0, 15).map(row).join("") : '<p class="muted small">No reports yet.</p>'}</div></section>
+        <section class="card" style="padding:12px;margin-bottom:10px"><h3 style="margin:0 0 6px">Recent Achievements</h3>${earnedBadges.length ? earnedBadges.map(b => `<span style="display:inline-block;margin:2px;padding:4px 8px;border-radius:6px;background:var(--card2);border:1px solid var(--line)">🏅 ${b.name}</span>`).join("") : '<p class="muted small">No achievements yet.</p>'}</section>
+        <section class="card" style="padding:12px"><h3 style="margin:0 0 6px">Pending Campus Updates</h3>${pendingUpdates.length ? pendingUpdates.map(u => `<div style="padding:5px 0;border-bottom:1px solid var(--line);font-size:.85rem">${u.title} <span class="muted">(${u.status})</span></div>`).join("") : '<p class="muted small">No pending updates.</p>'}</section>
+      </main>
+      ${renderBottomNav("activity")}
+    `;
+  } catch (e) {
+    const m = document.querySelector("#app main"); if (m) m.innerHTML = '<p class="muted">Could not load activity.</p>';
+  }
+}
+function filterActivity(period, el) {
+  if (el) {
+    document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+    el.classList.add("active");
+  }
+  if (state._renderActivityList) state._renderActivityList(period === "all" ? "all" : period);
+}
+// Screen 5: Campus Map
+/* ── Lost & Found ──────────────────────────────────────────────────── */
+function showLostFound() { renderScreen("lostFound"); renderBottomNav("lostFound"); }
+async function renderLostFound() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Lost & Found</span></div></div>
+    <main style="padding:8px"><p class="muted small">Loading…</p></main>
+    ${renderBottomNav("lostFound")}
+  `;
+  try {
+    const items = await api("/api/lost-found").catch(() => []);
+    const list = Array.isArray(items) ? items : [];
+    $("app").innerHTML = `
+      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Lost & Found</span></div></div>
+      <main style="padding:8px">
+        <section class="card" style="padding:12px;margin-bottom:10px">
+          <h3 style="margin:0 0 8px">Report an item</h3>
+          <select id="lfKind" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
+            <option value="lost">Lost</option><option value="found">Found</option>
+          </select>
+          <input id="lfTitle" placeholder="Item title" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+          <textarea id="lfDesc" placeholder="Description (optional)" rows="2" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text);resize:none"></textarea>
+          <button class="btn" style="width:100%" onclick="submitLostFound()">Submit</button>
+        </section>
+        <section class="card" style="padding:12px">
+          <h3 style="margin:0 0 8px">Open items</h3>
+          ${list.length ? list.map(i => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="font-weight:600">${i.kind.toUpperCase()}: ${i.title}</div><div class="muted small">${i.description || ''} ${i.location ? '· ' + i.location : ''}</div><div class="muted small">by ${i.reporter} · ${new Date(i.created_at).toLocaleDateString()}</div></div>`).join('') : '<p class="muted small">No open items.</p>'}
+        </section>
+      </main>
+      ${renderBottomNav("lostFound")}
+    `;
+  } catch (e) {
+    const m = document.querySelector("#app main"); if (m) m.innerHTML = '<p class="muted">Could not load.</p>';
+  }
+}
+async function submitLostFound() {
+  const kind = $("#lfKind").value;
+  const title = $("#lfTitle").value.trim();
+  const description = $("#lfDesc").value.trim();
+  if (!title) { toast("Enter a title"); return; }
+  try {
+    await api("/api/me/lost-found", { method: "POST", body: JSON.stringify({ kind, title, description: description || null }) });
+    toast("Submitted");
+    renderLostFound();
+  } catch (e) { toast(e.message); }
+}
+
+/* ── Help Desk ─────────────────────────────────────────────────────── */
+function showHelpDesk() { renderScreen("helpDesk"); renderBottomNav("helpDesk"); }
+async function renderHelpDesk() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Help Desk</span></div></div>
+    <main style="padding:8px"><p class="muted small">Loading…</p></main>
+    ${renderBottomNav("helpDesk")}
+  `;
+  try {
+    const tickets = await api("/api/me/help-tickets").catch(() => []);
+    const list = Array.isArray(tickets) ? tickets : [];
+    $("app").innerHTML = `
+      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Help Desk</span></div></div>
+      <main style="padding:8px">
+        <section class="card" style="padding:12px;margin-bottom:10px">
+          <h3 style="margin:0 0 8px">Report an issue</h3>
+          <select id="hdCat" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)">
+            <option value="Facility">Facility</option><option value="Electrical">Electrical</option><option value="Water">Water</option><option value="Internet">Internet</option><option value="Cleanliness">Cleanliness</option><option value="Maintenance">Maintenance</option>
+          </select>
+          <input id="hdSubject" placeholder="Subject" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text)" />
+          <textarea id="hdBody" placeholder="Describe the issue" rows="3" style="width:100%;padding:8px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text);resize:none"></textarea>
+          <button class="btn" style="width:100%" onclick="submitHelpTicket()">Submit</button>
+        </section>
+        <section class="card" style="padding:12px">
+          <h3 style="margin:0 0 8px">My tickets</h3>
+          ${list.length ? list.map(t => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="font-weight:600">${t.subject} <span class="muted small">(${t.status})</span></div><div class="muted small">${t.category} · ${new Date(t.created_at).toLocaleDateString()}</div>${t.reply ? '<div class="muted small">Reply: ' + t.reply + '</div>' : ''}</div>`).join('') : '<p class="muted small">No tickets yet.</p>'}
+        </section>
+      </main>
+      ${renderBottomNav("helpDesk")}
+    `;
+  } catch (e) {
+    const m = document.querySelector("#app main"); if (m) m.innerHTML = '<p class="muted">Could not load.</p>';
+  }
+}
+async function submitHelpTicket() {
+  const category = $("#hdCat").value;
+  const subject = $("#hdSubject").value.trim();
+  const body = $("#hdBody").value.trim();
+  if (!subject || body.length < 5) { toast("Enter subject and details"); return; }
+  try {
+    await api("/api/me/help-ticket", { method: "POST", body: JSON.stringify({ category, subject, body }) });
+    toast("Submitted");
+    renderHelpDesk();
+  } catch (e) { toast(e.message); }
+}
+
 // Screen 5: Campus Map
 function showMap() {
   renderScreen("map");
@@ -374,7 +695,7 @@ async function renderAdminPanel() {
   if (!isAdmin()) { toast("Admin only"); navigate('profile'); return; }
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Admin Panel</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Admin Panel</span></div></div>
     <main style="padding:12px">
       <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
         <button class="btn small" onclick="switchAdminTab('faculty')">Faculty</button>
@@ -762,7 +1083,7 @@ async function renderCampusUpdates() {
   const app = $("#app");
   const isEditor = isAdmin() || (state.user && state.user.role === "campus_editor");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Campus Updates</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Campus Updates</span></div></div>
     <main style="padding:12px">
       <section class="panel" style="margin-bottom:12px">
         <h3 style="margin:0 0 8px">Submit an Update</h3>
@@ -894,7 +1215,7 @@ async function deleteAdminBuilding(id) {
 async function renderNotifications() {
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Notifications</span></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Notifications</span></div>
       <button class="btn ghost small" onclick="markAllNotifsRead()">Mark all read</button>
     </div>
     <main style="padding:12px"><div id="notifList"><p class="muted">Loading…</p></div></main>
@@ -954,7 +1275,7 @@ async function sendBroadcast() {
 async function renderEvents() {
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Events</span></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Events</span></div>
       ${isAdmin() ? '<button class="btn small" onclick="showCreateEvent()">+ Event</button>' : ''}
     </div>
     <main style="padding:12px"><div id="evList"><p class="muted">Loading…</p></div></main>
@@ -1004,7 +1325,7 @@ async function renderMapEditor() {
   if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ Spider Tracker</span><span class="muted small">Map Editor</span></div></div>
+    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Map Editor</span></div></div>
     <main style="padding:12px">
       <p class="muted small">Drag rectangles to move, drag the yellow handle to resize. Add new, edit name/kind, delete. Click Save to persist.</p>
       <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
@@ -1186,7 +1507,11 @@ async function renderBuilding(building) {
         <span style="font-weight:700;font-size:1.2rem">${name.toUpperCase()}</span>
       </div>
       <h2 style="margin:0 0 4px">${name}</h2>
-      <p style="color:var(--muted);margin:0 0 12px">Administrative and academic operations of the institute.</p>
+      <p style="color:var(--muted);margin:0 0 12px">${building.description || 'Campus building.'}</p>
+      ${building.floors ? `<div class="muted small" style="margin-bottom:8px"><b>Floors:</b> ${building.floors}</div>` : ''}
+      ${building.labs ? `<div class="muted small" style="margin-bottom:8px"><b>Labs:</b> ${building.labs}</div>` : ''}
+      ${building.classrooms ? `<div class="muted small" style="margin-bottom:8px"><b>Classrooms:</b> ${building.classrooms}</div>` : ''}
+      ${building.facilities ? `<div class="muted small" style="margin-bottom:8px"><b>Facilities:</b> ${building.facilities}</div>` : ''}
       <div style="display:flex;gap:8px;margin-bottom:12px">
         <div class="tab active">Departments</div>
         <div class="tab">Faculty</div>
@@ -1251,6 +1576,7 @@ async function showFacultyProfile(fac) {
 function renderFacultyProfile(fac) {
   fac = fac || {};
   const lr = fac.last_report || {};
+  const verified = (lr.status === "HIGH") ? " ✅ Verified" : "";
   const name = fac.name || "Dr. S. Karthikeyan";
   const dept = fac.department || "Robotics & AI";
   const locName = lr.location_name || "Admin Block";
@@ -1258,7 +1584,7 @@ function renderFacultyProfile(fac) {
     <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('facultyDir')" style="cursor:pointer">←</span><span style="font-weight:700">Faculty Profile</span></div></div>
     <main style="padding:8px">
       <section style="text-align:center;padding:16px 0">
-        <div style="width:110px;height:110px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        ${avatarHTML((fac||{}).profile_picture, name, 110)}
         <h1 style="margin:0;font-size:1.4rem">${name}</h1>
         <p style="color:var(--muted);margin:4px 0">${fac.designation || "HOD"} - ${dept}</p>
       </section>
@@ -1268,8 +1594,8 @@ function renderFacultyProfile(fac) {
         <div style="text-align:center"><div style="width:52px;height:52px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto 4px">✉️</div><div style="font-size:.75rem;color:var(--muted)">Mail</div></div>
       </div>
       <section class="card" style="padding:14px;margin-top:12px">
-        <div style="font-weight:700;margin-bottom:8px">Current Location</div>
-        <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}</div>
+        <div style="font-weight:700;margin-bottom:8px">Last Reported Location</div>
+        <div style="display:flex;align-items:center;gap:8px;color:var(--muted)"><span style="color:var(--accent)">📍</span> ${locName}${verified ? ' <span style="color:var(--ok);font-size:.75rem;font-weight:600">' + verified + '</span>' : ''}</div>
         <div style="color:var(--muted);font-size:.8rem;margin:6px 0">Last Updated: ${lr.age_min != null ? lr.age_min + " min ago" : "no recent report"}</div>
         <button class="btn ghost small" style="width:100%;margin-top:8px" onclick="viewOnMap(${lr.location_id || 57})">View on Campus Map</button>
         ${lr.report_id ? `<button class="btn small" style="width:100%;margin-top:8px" onclick="confirmSighting(${lr.report_id})">Confirm this sighting (+5)</button>` : ""}
@@ -1289,35 +1615,45 @@ function showReport() {
 }
 function renderReport() {
   const fac = state.reportFaculty;
-  if (!fac) {
-    $("app").innerHTML = `
-      <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Report Location</span></div></div>
-      <main><section class="panel"><h2>Report Location</h2><p>Select a faculty member to report.</p><button class="btn" style="margin-top:12px" onclick="navigate('facultyDir')">Choose Faculty</button></section></main>
-      ${renderBottomNav("report")}
-    `;
-    return;
-  }
-  fetch("/api/locations").then(r => r.json()).then(locs => {
+  Promise.all([
+    fetch(API_BASE + "/api/faculty", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+    fetch(API_BASE + "/api/locations", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+    fetch(API_BASE + "/api/buildings", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+  ]).then(([facs, locs, buildings]) => {
+    const facultyList = Array.isArray(facs) ? facs : [];
+    const locationList = Array.isArray(locs) ? locs : [];
+    const buildingList = Array.isArray(buildings) ? buildings : [];
+    const selFacId = state.reportFaculty ? state.reportFaculty.id : (facultyList[0] && facultyList[0].id);
+    // group locations by building name
+    const locOpts = locationList.map(l => `<option value="${l.id}" data-building="${l.building || ''}">${l.name}${l.building ? ' — ' + l.building : ''}</option>`).join("");
+    const bldOpts = `<option value="">All buildings</option>` + buildingList.map(b => `<option value="${b.id}">${b.name}</option>`).join("");
     $("app").innerHTML = `
       <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">Report Location</span></div></div>
       <main style="padding:8px">
-        <div style="display:flex;gap:8px;margin-bottom:12px">
-          <div class="tab active">Faculty</div>
-          <div class="tab">Facility / Issue</div>
-        </div>
         <section class="panel" style="padding:14px">
           <h2 style="margin:0 0 12px">Report Location</h2>
           <p style="color:var(--muted);margin:0 0 12px">Help your campus community stay connected.</p>
           <div style="margin-bottom:10px">
-            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Select Faculty</label>
-            <select style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
-              <option>${fac.name || "Dr. S. Karthikeyan"}</option>
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Select Faculty (choose first)</label>
+            <select id="rFacultySelect" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+              ${facultyList.map(f => `<option value="${f.id}" ${f.id === selFacId ? 'selected' : ''}>${f.name}</option>`).join("")}
             </select>
           </div>
           <div style="margin-bottom:10px">
-            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">When did you see them?</label>
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Building (optional filter)</label>
+            <select id="rBuilding" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit" onchange="filterReportLocations()">${bldOpts}</select>
+          </div>
+          <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Current Location</label>
+            <select id="rLoc" required style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+              <option value="">Select a location</option>
+              ${locOpts}
+            </select>
+          </div>
+          <div style="margin-bottom:10px">
+            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Observation time (auto: now)</label>
             <select id="rWhen" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
-              <option value="0">Just now</option>
+              <option value="0" selected>Just now</option>
               <option value="5">5 min ago</option>
               <option value="10">10 min ago</option>
               <option value="15">15 min ago</option>
@@ -1325,20 +1661,13 @@ function renderReport() {
               <option value="45">45 min ago</option>
               <option value="60">60 min ago</option>
             </select>
-          </div>
-          <div style="margin-bottom:10px">
-            <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Current Location</label>
-            <select id="rLoc" required style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
-              <option value="">Select a location</option>
-              ${locs.map(l => `<option value="${l.id}">${l.name}</option>`).join("")}
-            </select>
+            <div style="color:var(--muted);font-size:.75rem;margin-top:4px">Reported at: ${new Date().toLocaleString()}</div>
           </div>
           <div style="margin-bottom:10px">
             <label style="display:block;margin-bottom:4px;color:var(--muted);font-size:.85rem">Add Details (Optional)</label>
             <textarea id="rNote" rows="3" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;resize:none" maxlength="200" placeholder="Attending lab session."></textarea>
-            <div style="margin-top:4px;color:var(--muted);font-size:.8rem;text-align:right" id="noteCounter">22 / 200</div>
+            <div style="margin-top:4px;color:var(--muted);font-size:.8rem;text-align:right" id="noteCounter">0 / 200</div>
           </div>
-          <button type="button" class="btn ghost small" style="width:100%;margin-bottom:10px">📷 Attach Photo (Optional)</button>
           <button type="button" class="btn" style="width:100%" onclick="handleReportSubmit(new Event('submit'))">Submit Report</button>
           <p style="color:var(--muted);font-size:.8rem;margin-top:8px;text-align:center">⚠️ Valid reports will earn Spider Credits.</p>
         </section>
@@ -1346,10 +1675,20 @@ function renderReport() {
       ${renderBottomNav("report")}
     `;
     const note = $("#rNote");
-    if (note) note.addEventListener("input", () => { $("#noteCounter").textContent = note.value.length + " / 200"; });
-    const form = $("#reportForm");
-    // attach submit via button already calls handler; also wrap
+    if (note) note.addEventListener("input", () => { const c = $("#noteCounter"); if (c) c.textContent = note.value.length + " / 200"; });
+    // store faculty list for handler
+    state._reportFaculties = facultyList;
+    state._reportLocations = locationList;
   });
+}
+function filterReportLocations() {
+  const b = $("#rBuilding");
+  const sel = $("#rLoc");
+  if (!b || !sel) return;
+  const chosenName = b.options[b.selectedIndex] ? b.options[b.selectedIndex].text : "";
+  const locs = state._reportLocations || [];
+  const filtered = (!b.value) ? locs : locs.filter(l => (l.building || "") === chosenName);
+  sel.innerHTML = `<option value="">Select a location</option>` + filtered.map(l => `<option value="${l.id}">${l.name}${l.building ? ' — ' + l.building : ''}</option>`).join("");
 }
 // Screen 10: My Rewards
 function showRewards() {
@@ -1387,6 +1726,10 @@ function renderRewards() {
         </div>
       </section>
       <section class="card" style="padding:14px">
+        <h3 style="margin:0 0 8px">Badges &amp; Levels</h3>
+        <div id="rewardBadges"><p class="muted small">Loading…</p></div>
+      </section>
+      <section class="card" style="padding:14px">
         <h3 style="margin:0 0 8px">Challenges</h3>
         <div id="challengeList"><p class="muted small">Loading…</p></div>
       </section>
@@ -1403,7 +1746,7 @@ function renderRewards() {
         <h3 style="margin:0 0 8px">How to Earn?</h3>
         <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Report Faculty Location</span><span style="color:var(--gold)">+10 Credits</span></div>
         <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Valid Location Update</span><span style="color:var(--gold)">+20 Credits</span></div>
-        <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Daily Activity (Login)</span><span style="color:var(--gold)">+5 Credits</span></div>
+        <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Daily Activity (Login)</span><span style="color:var(--gold)">+2 Credits</span></div>
       </section>
     </main>
     ${renderBottomNav("rewards")}
@@ -1423,6 +1766,14 @@ async function loadRewardsDetail() {
     const data = await api("/api/me/points");
     const lv = $("#levelInfo");
     if (lv && data.level) lv.textContent = (data.level.name || "New Spider") + (data.level.min != null ? " (" + data.level.min + "–" + (data.level.max ?? "∞") + " SP)" : "");
+    // badges
+    try {
+      const bs = await api("/api/me/badges");
+      const box = $("#rewardBadges");
+      if (box && Array.isArray(bs)) {
+        box.innerHTML = bs.map(b => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:.85rem"><span>${b.earned ? "🏅" : "🔒"} ${b.name}</span><span class="muted small">${b.progress}/${b.target}</span></div>`).join("") || "<p class='muted small'>No badges.</p>";
+      }
+    } catch (e) {}
     const cl = $("#challengeList");
     if (cl) {
       try {
@@ -1479,7 +1830,7 @@ function renderProfile() {
     <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('home')" style="cursor:pointer">←</span><span style="font-weight:700">My Profile</span></div><span style="font-size:1.2rem">✏️</span></div>
     <main style="padding:8px">
       <section style="text-align:center;padding:16px 0">
-        <div style="width:90px;height:90px;border-radius:50%;background:var(--card2);margin:0 auto 10px;overflow:hidden;border:2px solid var(--accent)"><img src="${u.profile_picture || "/static/images/default-avatar.png"}" style="width:100%;height:100%;object-fit:cover" alt="${name}"/></div>
+        ${avatarHTML(u.profile_picture, name, 90, "border:2px solid var(--accent);margin:0 auto 10px")}
         <h1 style="margin:0;font-size:1.25rem">${name}</h1>
         <p style="color:var(--muted);margin:4px 0;font-size:.85rem">Reg. No: ${reg}</p>
         <p style="color:var(--muted);margin:0;font-size:.85rem">${dept} • ${year}</p>
@@ -1494,11 +1845,12 @@ function renderProfile() {
         <div id="profileBadges"><p class="muted small">Loading…</p></div>
       </section>
       <section class="card" style="padding:0;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="navigate('activity')"><span style="color:var(--accent)">📋</span><span style="flex:1">My Activity</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">📍</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">🎗️</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About Spider Tracker</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer" onclick="showAccountSettings()"><span style="color:var(--accent)">⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="window.open('https://www.instagram.com/rohithinnit/','_blank')"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support<br><span style="color:var(--muted);font-size:.8rem">Instagram: https://www.instagram.com/rohithinnit/</span></span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer" onclick="showAbout()"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About PeriTracker</span><span style="color:var(--muted)">›</span></div>
       </section>
       ${isAdmin() ? `
       <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="navigate('adminPanel')"><span style="color:var(--accent)">🛠️</span><span style="flex:1">Admin Panel (edit everything)</span><span style="color:var(--muted)">›</span></div>
@@ -1560,8 +1912,6 @@ function renderAnnouncements() {
 }
 
 /* ── API ──────────────────────────────────────────────────────────────── */
-const API_BASE = ""; // same origin
-
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json" };
   if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -1657,6 +2007,12 @@ function debounceSearch() {
   clearTimeout(_searchTimer);
   _searchTimer = setTimeout(doCampusSearch, 300);
 }
+function setSearchFilter(f, el) {
+  state.searchFilter = f;
+  document.querySelectorAll("#searchFilters .chip").forEach(c => c.classList.remove("active"));
+  if (el) el.classList.add("active");
+  doCampusSearch();
+}
 async function doCampusSearch() {
   const q = $("#homeSearch")?.value.trim();
   const box = $("#homeSearchResults");
@@ -1664,7 +2020,10 @@ async function doCampusSearch() {
   if (!q) { box.innerHTML = ""; return; }
   try {
     const d = await api("/api/search?q=" + encodeURIComponent(q));
-    const res = d.results || [];
+    let res = d.results || [];
+    if (state.searchFilter && state.searchFilter !== "all") {
+      res = res.filter(r => (r.type || "").toLowerCase().includes(state.searchFilter));
+    }
     box.innerHTML = res.length ? res.map(r => `
       <div class="card" style="padding:8px;margin-bottom:4px;font-size:.85rem">
         <b>${r.title}</b> <span class="muted small">${r.type}</span>
@@ -1676,15 +2035,14 @@ async function doCampusSearch() {
 function loadHomeData() {
   // fetch faculty nearby, reports, etc.
   Promise.allSettled([
-    fetch("/api/me", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()),
-    fetch("/api/leaderboard").then(r => r.json()),
+    fetch(API_BASE + "/api/me", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()),
+    fetch(API_BASE + "/api/leaderboard").then(r => r.json()),
   ]).then(([meRes, lbRes]) => {
     const meFac = (meRes.status === "fulfilled") ? meRes.value : {};
     const recentReports = (lbRes.status === "fulfilled") ? (lbRes.value || []) : [];
     // feature grid
     const grid = $("#featureGrid");
     if (grid) {
-      grid.style.gridTemplateColumns = "1fr 1fr";
       grid.innerHTML = `
         <div class="card" onclick="navigate('map')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🗺️</div>
@@ -1697,6 +2055,14 @@ function loadHomeData() {
         <div class="card" onclick="navigate('campusUpdates')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📝</div>
           <div><div style="font-weight:700;font-size:.95rem">Campus Updates</div><div style="color:var(--muted);font-size:.8rem">Submit & review</div></div>
+        </div>
+        <div class="card" onclick="navigate('lostFound')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🧳</div>
+          <div><div style="font-weight:700;font-size:.95rem">Lost & Found</div><div style="color:var(--muted);font-size:.8rem">Report lost/found items</div></div>
+        </div>
+        <div class="card" onclick="navigate('helpDesk')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🛠️</div>
+          <div><div style="font-weight:700;font-size:.95rem">Help Desk</div><div style="color:var(--muted);font-size:.8rem">Report campus issues</div></div>
         </div>
         <div class="card" onclick="navigate('facultyDir')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">👥</div>
@@ -1717,6 +2083,10 @@ function loadHomeData() {
         <div class="card" onclick="navigate('announcements')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
           <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">🔔</div>
           <div><div style="font-weight:700;font-size:.95rem">Announcements</div><div style="color:var(--muted);font-size:.8rem">College Updates</div></div>
+        </div>
+        <div class="card" onclick="navigate('activity')" style="cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px">
+          <div style="width:40px;height:40px;border-radius:10px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0">📋</div>
+          <div><div style="font-weight:700;font-size:.95rem">My Activity</div><div style="color:var(--muted);font-size:.8rem">Reports & achievements</div></div>
         </div>
       `;
     }
@@ -1747,15 +2117,19 @@ function loadHomeData() {
       updates.innerHTML = html;
     }
     // pinned announcements banner
-    fetch("/api/announcements", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r=>r.json()).then(anns => {
+    fetch(API_BASE + "/api/announcements", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r=>r.json()).then(anns => {
       const pinned = (anns||[]).filter(a=>a.pinned);
       const hb = $("#homeBanner");
       if (hb && pinned.length) {
         hb.innerHTML = pinned.map(a => `
           <div class="card" style="margin-bottom:8px;border:1px solid var(--gold);background:linear-gradient(135deg,var(--card),#1a1a0e)">
-            <div style="font-weight:700;color:var(--gold)">📌 ${a.title}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div style="font-weight:700;color:var(--gold)">📌 ${a.title}</div>
+              <span class="muted small">${a.created_at ? new Date(a.created_at).toLocaleDateString() : ''}</span>
+            </div>
             ${a.image_url ? `<img src="${a.image_url}" style="max-width:100%;border-radius:6px;margin-top:6px" />` : ''}
             <p style="margin:4px 0 0;color:var(--muted);font-size:.85rem">${a.body || ''}</p>
+            <button class="btn small" style="margin-top:8px" onclick="navigate('announcements')">View →</button>
           </div>`).join("");
       }
     }).catch(()=>{});
@@ -1818,7 +2192,7 @@ async function renderMapSVG() {
 
 /* ── BUILDING CONTENT ──────────────────────────────────────────────── */
 function loadBuildingContent(buildingId) {
-  fetch("/buildings/" + buildingId).then(r => r.json()).then(b => {
+  fetch(API_BASE + "/api/buildings/" + buildingId).then(r => r.json()).then(b => {
     const content = $("#buildingContent");
     if (!content) return;
     if (b.id === "admin") {
@@ -1851,7 +2225,7 @@ function loadBuildingContent(buildingId) {
 
 /* ── FACULTY DIRECTORY ──────────────────────────────────────────────── */
 function renderFacultyList() {
-  fetch("/api/faculty").then(r => r.json()).then(fac => {
+  fetch(API_BASE + "/api/faculty").then(r => r.json()).then(fac => {
     const list = $("#facList");
     if (!list) return;
     let html = "";
@@ -1859,11 +2233,12 @@ function renderFacultyList() {
       const lr = f.last_report || {};
       const statusClass = lr.status || "UNCONFIRMED";
       const isOnCampus = statusClass === "HIGH" || statusClass === "MEDIUM";
-      const statusText = isOnCampus ? "On Campus" : (lr.location_name ? `Last seen: ${lr.location_name} ${lr.age_min ? lr.age_min + " min ago" : ""}` : "No recent report");
+      const verifiedBadge = (lr.status === "HIGH") ? " ✅" : "";
+      const statusText = isOnCampus ? "On Campus" + verifiedBadge : (lr.location_name ? `Last seen: ${lr.location_name} ${lr.age_min ? lr.age_min + " min ago" : ""}${verifiedBadge}` : "No recent report");
       const dotColor = isOnCampus ? "#22C55E" : "#F59E0B";
       html += `
         <div class="card" style="padding:12px;margin:8px 0;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="showFacultyProfile(${f.id})">
-          <div style="width:44px;height:44px;border-radius:50%;background:var(--card2);overflow:hidden;flex-shrink:0"><img src="/static/images/default-avatar.png" style="width:100%;height:100%;object-fit:cover" alt="${f.name}"/></div>
+          ${avatarHTML(f.profile_picture, f.name, 44, "flex-shrink:0")}
           <div style="flex:1">
             <div style="font-weight:600;color:var(--text)">${f.name}</div>
             <div style="color:var(--muted);font-size:.85rem">${f.designation} · ${f.department}</div>
@@ -1921,7 +2296,7 @@ function loadLeaderboard(period) {
   let url = "/api/leaderboard";
   if (period === "week") { const d = new Date(Date.now() - 7*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
   else if (period === "month") { const d = new Date(Date.now() - 30*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
-  fetch(url).then(r => r.json()).then(data => {
+  fetch(API_BASE + url).then(r => r.json()).then(data => {
     const body = $("#lbBody");
     if (!body) return;
     const rows = Array.isArray(data) ? data : [];
@@ -1980,20 +2355,24 @@ async function showForgot() {
     toast("Password reset. Please log in.");
   } catch (e) { toast("Failed: " + e.message); }
 }
-function signInGoogle() { toast("Google sign-in not configured"); }
 function toggleAdmin() { navigate('mapEditor'); }
 function toggleFacultyPanel() {}
 async function handleReportSubmit(e) {
   e.preventDefault();
-  if (!state.reportFaculty) { toast("Select a faculty first"); return; }
-  const loc = $("#rLoc").value;
+  const facSel = $("#rFacultySelect");
+  const facultyId = facSel ? parseInt(facSel.value, 10) : (state.reportFaculty ? state.reportFaculty.id : null);
+  if (!facultyId) { toast("Select a faculty first"); return; }
+  const loc = $("#rLoc") ? $("#rLoc").value : "";
+  if (!loc) { toast("Select a location"); return; }
   const _rw = $("#rWhen");
   const mins = _rw ? parseInt(_rw.value || "0", 10) : 0;
   const note = $("#rNote") ? $("#rNote").value.trim() : "";
   try {
-    const data = await api("/api/reports", { method: "POST", body: JSON.stringify({ faculty_id: state.reportFaculty.id, location_id: parseInt(loc, 10), minutes_ago: mins, note: note || null }) });
-    await awardCredits(10, "Report submitted");
-    toast("Report submitted");
+    const data = await api("/api/reports", { method: "POST", body: JSON.stringify({ faculty_id: facultyId, location_id: parseInt(loc, 10), minutes_ago: mins, note: note || null }) });
+    const status = data.status || "Pending";
+    const credits = data.credits_awarded || 0;
+    if (credits > 0) await awardCredits(credits, "Report " + status.toLowerCase());
+    toast("Report submitted — status: " + status + (credits ? " (" + credits + " credits)" : ""));
     navigate("home");
   } catch (err) {
     toast(err.message);
@@ -2055,7 +2434,18 @@ function doLogoutSafe() { doLogout(); }
       init();
     }
   } else {
-    // Show splash first, then login
-    showSplash();
+    // Auto-login with the default account so no credentials are needed
+    try {
+      const data = await api("/api/login", { method: "POST", body: JSON.stringify({ email: "admin@campus.local", password: "SpiderAdmin@2026!" }) });
+      state.token = data.token;
+      localStorage.setItem("st_token", data.token);
+      state.user = data.user;
+      await loadPoints();
+      renderCredits();
+      renderUserbar();
+      if (state.user.role === "faculty") { navigate("facultyProfile"); } else { navigate("home"); }
+    } catch (e) {
+      showSplash();
+    }
   }
 })();

@@ -1,4 +1,4 @@
-"""SQLite layer and seed data for Spider Tracker (Phase 1)."""
+"""SQLite layer and seed data for PeriTracker (Phase 1)."""
 import hashlib
 import os
 import secrets
@@ -6,6 +6,119 @@ import sqlite3
 from contextlib import contextmanager
 
 DB_PATH = os.environ.get("SPIDER_DB", os.path.join(os.path.dirname(__file__), "..", "spider.db"))
+TURSO_DATABASE_URL = os.environ.get("TURSO_DATABASE_URL", "").strip()
+TURSO_AUTH_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+USE_TURSO = bool(TURSO_DATABASE_URL)
+
+
+class _Row:
+    """Row object that supports both index and column-name access."""
+
+    def __init__(self, columns, values):
+        self._columns = list(columns)
+        self._values = tuple(values)
+        self._index = {name: i for i, name in enumerate(self._columns)}
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, slice)):
+            return self._values[key]
+        return self._values[self._index[key]]
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+    def keys(self):
+        return list(self._columns)
+
+    def __repr__(self):
+        return f"_Row({self._columns!r}, {self._values!r})"
+
+
+def _raise_db_error(exc):
+    text = str(exc)
+    if "SQLITE_CONSTRAINT" in text or "constraint failed" in text.lower():
+        raise sqlite3.IntegrityError(text) from exc
+    raise exc
+
+
+class _TursoCursor:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    @property
+    def lastrowid(self):
+        return getattr(self._cursor, "lastrowid", None)
+
+    @property
+    def rowcount(self):
+        return getattr(self._cursor, "rowcount", -1)
+
+    def _row(self, values):
+        columns = [d[0] for d in (self._cursor.description or [])]
+        return _Row(columns, values)
+
+    def fetchone(self):
+        values = self._cursor.fetchone()
+        if values is None:
+            return None
+        return self._row(values)
+
+    def fetchall(self):
+        rows = self._cursor.fetchall()
+        columns = [d[0] for d in (self._cursor.description or [])]
+        return [_Row(columns, values) for values in rows]
+
+    def fetchmany(self, size=None):
+        rows = self._cursor.fetchmany() if size is None else self._cursor.fetchmany(size)
+        columns = [d[0] for d in (self._cursor.description or [])]
+        return [_Row(columns, values) for values in rows]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _TursoConnection:
+    """Small sqlite3-compatible wrapper around the Turso libsql connection."""
+
+    def __init__(self, raw):
+        self._raw = raw
+
+    def execute(self, sql, params=()):
+        if isinstance(params, list):
+            params = tuple(params)
+        try:
+            return _TursoCursor(self._raw.execute(sql, params))
+        except Exception as exc:
+            _raise_db_error(exc)
+
+    def executemany(self, sql, params):
+        params = [tuple(p) if isinstance(p, list) else p for p in params]
+        try:
+            return _TursoCursor(self._raw.executemany(sql, params))
+        except Exception as exc:
+            _raise_db_error(exc)
+
+    def executescript(self, script):
+        try:
+            self._raw.executescript(script)
+        except Exception as exc:
+            _raise_db_error(exc)
+
+    def commit(self):
+        self._raw.commit()
+
+    def rollback(self):
+        self._raw.rollback()
+
+    def close(self):
+        self._raw.close()
 
 # Hours a login token remains valid (env: SPIDER_SESSION_HOURS).
 SESSION_HOURS = int(os.environ.get("SPIDER_SESSION_HOURS", "24"))
@@ -531,10 +644,16 @@ def hash_password(password: str, salt: str | None = None):
 
 @contextmanager
 def conn():
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA foreign_keys = ON")
+    if USE_TURSO:
+        import libsql_experimental as libsql
+
+        raw = libsql.connect(TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
+        c = _TursoConnection(raw)
+    else:
+        c = sqlite3.connect(DB_PATH)
+        c.row_factory = sqlite3.Row
     try:
+        c.execute("PRAGMA foreign_keys = ON")
         yield c
         c.commit()
     finally:

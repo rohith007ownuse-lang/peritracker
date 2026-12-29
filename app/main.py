@@ -1,4 +1,4 @@
-"""Spider Tracker - backend (FastAPI + SQLite).
+"""PeriTracker - backend (FastAPI + SQLite).
 
 Phase 1 foundation plus Phase 2 hardening plus Phase 3 gamification and
 Phase 4 departmental features: points/badges/leaderboard, availability,
@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -162,7 +163,18 @@ EMAIL_DOMAINS = [
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "static")
 
-app = FastAPI(title="Spider Tracker", version="0.3.0")
+app = FastAPI(title="PeriTracker", version="0.3.0")
+
+# The frontend runs on Firebase Hosting and in the mobile WebView, so the API
+# must allow cross-origin requests. Authentication uses a Bearer token, not
+# cookies, so a wildcard origin is safe here.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.on_event("startup")
@@ -195,6 +207,7 @@ class LoginIn(BaseModel):
 
 
 class ProfileIn(BaseModel):
+    name: str | None = None
     profile_picture: str | None = None
     hide_leaderboard: bool | None = None
 
@@ -218,7 +231,7 @@ def current_user(authorization: str | None = Header(default=None)):
     with conn() as c:
         row = c.execute(
             """SELECT u.id, u.name, u.email, u.role, u.faculty_id, u.must_change_password,
-                      u.department_id, u.year, u.register_number
+                      u.department_id, u.year, u.register_number, u.profile_picture
                FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token = ? AND s.expires_at > ?""",
             (token, iso(utcnow())),
@@ -231,7 +244,7 @@ def current_user(authorization: str | None = Header(default=None)):
 
 def require_ready(user=Depends(current_user)):
     if user.get("must_change_password"):
-        raise HTTPException(403, "Set a new password before using Spider Tracker")
+        raise HTTPException(403, "Set a new password before using PeriTracker")
     if user.get("status") == "suspended":
         raise HTTPException(403, "Account suspended")
     return user
@@ -329,6 +342,8 @@ def me(user=Depends(current_user)):
 def update_profile(body: ProfileIn, user=Depends(current_user)):
     with conn() as c:
         u = c.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if body.name is not None and body.name.strip():
+            c.execute("UPDATE users SET name = ? WHERE id = ?", (body.name.strip(), user["id"]))
         if body.profile_picture is not None:
             c.execute("UPDATE users SET profile_picture = ? WHERE id = ?", (body.profile_picture, user["id"]))
         if body.hide_leaderboard is not None:
@@ -1091,6 +1106,20 @@ def post_lost_found(body: LostFoundIn, user=Depends(require_ready)):
     return {"ok": True}
 
 
+@app.get("/api/lost-found")
+def list_lost_found(status: str = "open"):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT lf.id, lf.title, lf.kind, lf.description, l.name AS location, lf.status, lf.created_at,
+                      u.name AS reporter
+               FROM lost_found lf JOIN users u ON u.id = lf.user_id
+               LEFT JOIN locations l ON l.id = lf.location_id
+               WHERE lf.status = ? ORDER BY lf.created_at DESC LIMIT 50""",
+            (status,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 @app.get("/api/admin/lost-found")
 def admin_lost_found(status: str = "open", admin=Depends(require_admin)):
     with conn() as c:
@@ -1178,6 +1207,17 @@ def post_help_ticket(body: HelpTicketIn, user=Depends(require_ready)):
             (user["id"], body.category, body.subject, body.body, "open"),
         )
     return {"ok": True}
+
+
+@app.get("/api/me/help-tickets")
+def my_help_tickets(user=Depends(current_user)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT id, category, subject, body, status, reply, created_at
+               FROM help_tickets WHERE user_id = ? ORDER BY created_at DESC LIMIT 50""",
+            (user["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 @app.get("/api/admin/help-tickets")
@@ -1726,6 +1766,20 @@ def leaderboard_api(since: str | None = Query(default=None), limit: int = Query(
 def faculty_availability(faculty_id: int):
     with conn() as c:
         return availability_for(c, faculty_id)
+
+
+@app.get("/api/me/reports")
+def my_student_reports(user=Depends(current_user)):
+    with conn() as c:
+        rows = c.execute(
+            """SELECT r.id, r.faculty_id, f.name AS faculty, r.location_id, l.name AS location,
+                      r.observed_at, r.submitted_at, r.status, r.confidence, r.note, r.flagged
+               FROM reports r JOIN faculty f ON f.id = r.faculty_id
+               JOIN locations l ON l.id = r.location_id
+               WHERE r.user_id = ? ORDER BY r.submitted_at DESC LIMIT 50""",
+            (user["id"],),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 @app.get("/api/me/points")

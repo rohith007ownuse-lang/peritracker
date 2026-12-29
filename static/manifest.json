@@ -1,6 +1,6 @@
 {
-  "name": "Spider Tracker",
-  "short_name": "Spider Tracker",
+  "name": "PeriTracker",
+  "short_name": "PeriTracker",
   "description": "Student-Powered Campus Navigation Platform",
   "start_url": "/",
   "display": "standalone",

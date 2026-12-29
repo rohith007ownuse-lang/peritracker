@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#050507">
+<meta name="description" content="PeriTracker - Student-Powered Campus Navigation">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/images/spider-icon.jpg">
+<title>PeriTracker</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<!-- Background spider web overlay -->
+<div class="background-spider">
+  <svg class="web" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <line x1="0" y1="0" x2="100" y2="100" />
+    <line x1="100" y1="0" x2="0" y2="100" />
+    <line x1="50" y1="0" x2="50" y2="100" />
+    <line x1="0" y1="50" x2="100" y2="50" />
+  </svg>
+  <div class="glow" style="top:-50px;left:-50px"></div>
+  <div class="glow" style="bottom:-50px;right:-50px"></div>
+</div>
+
+<!-- App container -->
+<div id="app" style="min-height:100vh;padding-bottom:80px"></div>
+
+<!-- Bottom Navigation -->
+<nav id="bottomNav" class="bottom-nav" style="display:none">
+  <div class="nav-item" id="navHome" onclick="navigate('home')">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+    </svg>
+    <span>Home</span>
+  </div>
+  <div class="nav-item" id="navMap" onclick="navigate('map')">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+    </svg>
+    <span>Map</span>
+  </div>
+  <div class="nav-center" id="navReport" onclick="navigate('report')">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <line x1="12" y1="5" x2="12" y2="19"></line>
+      <line x1="5" y1="12" x2="19" y2="12"></line>
+    </svg>
+  </div>
+  <div class="nav-item" id="navRewards" onclick="navigate('rewards')">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="8" r="7"></circle>
+      <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline>
+    </svg>
+    <span>Rewards</span>
+  </div>
+  <div class="nav-item" id="navProfile" onclick="navigate('profile')">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+      <circle cx="12" cy="7" r="4"></circle>
+    </svg>
+    <span>Profile</span>
+  </div>
+</nav>
+
+<!-- Report Modal (hidden by default) -->
+<div id="reportModal" class="modal" hidden>
+  <div class="sheet">
+    <h2>Report Location</h2>
+    <div style="margin:12px 0">
+      <span id="rFaculty" style="color:var(--accent);font-weight:600"></span>
+    </div>
+    <form id="reportForm">
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">Current Location</label>
+        <select id="rLoc" name="location" required style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit">
+        </select>
+      </div>
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">Observation time (minutes ago)</label>
+        <input id="rWhen" name="minutesAgo" type="number" min="0" max="1440" value="0" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit" />
+      </div>
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">Add Details (optional)</label>
+        <textarea id="rNote" name="note" rows="3" style="width:100%;padding:10px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;resize:none" maxlength="200"></textarea>
+        <div style="margin-top:4px;color:var(--muted);font-size:.8rem" id="noteCounter">0 / 200</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn ghost" style="flex:1" onclick="document.getElementById('reportModal').hidden=true">Cancel</button>
+        <button type="submit" class="btn" style="flex:1">Submit Report</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="toast" hidden></div>
+
+<!-- Password Change Modal -->
+<div id="pwModal" class="modal" hidden>
+  <div class="sheet">
+    <h2>Change Password</h2>
+    <form id="pwForm" onsubmit="handlePwSubmit(event);return false;">
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">Current password</label>
+        <input id="pwOld" type="password" required />
+      </div>
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">New password</label>
+        <input id="pwNew" type="password" required minlength="8" />
+      </div>
+      <div style="margin:8px 0">
+        <label style="display:block;margin-bottom:4px;color:var(--muted)">Confirm new password</label>
+        <input id="pwNew2" type="password" required minlength="8" />
+      </div>
+      <div id="pwErr" class="error"></div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button type="button" class="btn ghost" style="flex:1" onclick="document.getElementById('pwModal').hidden=true">Cancel</button>
+        <button type="submit" class="btn" style="flex:1">Update</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/static/app.js?v=22"></script>
+<script>
+  // Service Worker registration
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/static/sw.js?v=38").catch(() => {});
+  }
+</script>
+</body>
+</html>

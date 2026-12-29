@@ -1,4 +1,4 @@
-# Spider Tracker — Feature Summary
+# PeriTracker — Feature Summary
 
 Generated: December 7, 2026. Project root: `/home/rohith/Documents/projects/spider-tracker`.
 Backend: FastAPI + SQLite on port 8010 (port 8000 untouched). Frontend: plain HTML/CSS/JS, dark neon theme.

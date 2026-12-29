@@ -1,4 +1,4 @@
-# Spider Tracker – Phase 1 + hardening
+# PeriTracker – Phase 1 + hardening
 
 Student-powered campus faculty finder. FastAPI + SQLite backend, plain HTML/CSS/JS frontend (mobile-friendly).
 
