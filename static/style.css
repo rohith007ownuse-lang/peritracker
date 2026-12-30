@@ -165,3 +165,25 @@ h2,h3{line-height:1.25;overflow-wrap:break-word;word-break:break-word}
 .splash-logo{display:block;width:112px;height:112px;border-radius:26px;object-fit:cover;box-shadow:0 10px 34px rgba(225,6,19,.5)}
 .home-logo{display:block;width:54px;height:54px;border-radius:14px;object-fit:cover;flex-shrink:0}
 .tiny-logo{display:inline-block;width:20px;height:20px;border-radius:5px;object-fit:cover;vertical-align:-3px;margin-right:5px}
+
+/* My Reports cards */
+.rp-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.rp-stat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 4px;text-align:center;min-width:0}
+.rp-num{font-weight:700;font-size:1.2rem;line-height:1.1}
+.rp-lab{color:var(--muted);font-size:.68rem;text-transform:uppercase;letter-spacing:.04em;margin-top:2px}
+.rp-item{padding:10px 0;border-bottom:1px solid var(--line);min-width:0}
+.rp-item:last-child{border-bottom:0}
+.rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.rp-title{font-weight:650;font-size:.9rem;min-width:0;overflow-wrap:anywhere}
+.rp-at{color:var(--muted);font-weight:400;font-size:.8rem}
+.rp-sub{color:var(--muted);font-size:.75rem;margin-top:3px;line-height:1.4}
+.rp-conf{color:var(--gold)}
+.rp-pill{flex-shrink:0;font-size:.68rem;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.rp-pill.accepted{background:rgba(34,197,94,.15);color:#22C55E}
+.rp-pill.pending,.rp-pill.confirmed{background:rgba(245,158,11,.15);color:#F59E0B}
+.rp-pill.rejected{background:rgba(225,6,19,.15);color:#FF5A5A}
+.rp-note{margin-top:5px;padding:6px 8px;background:var(--card2);border-radius:8px;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
+.empty-state{text-align:center;padding:16px 8px;color:var(--muted)}
+.empty-state img{width:58px;height:58px;border-radius:15px;margin-bottom:8px;box-shadow:0 6px 18px rgba(225,6,19,.35)}
+.empty-title{font-weight:700;color:var(--text);margin-bottom:4px}
+.empty-sub{font-size:.82rem;line-height:1.45;max-width:300px;margin:0 auto}

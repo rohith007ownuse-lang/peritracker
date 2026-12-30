@@ -138,6 +138,7 @@ function renderScreen(screen) {
     case "leaderboard": renderLeaderboard(); break;
     case "profile": renderProfile(); break;
     case "activity": renderActivity(); break;
+    case "myReports": renderMyReports(); break;
     case "lostFound": renderLostFound(); break;
     case "helpDesk": renderHelpDesk(); break;
     case "announcements": renderAnnouncements(); break;
@@ -1724,6 +1725,13 @@ function renderRewards() {
           <div id="levelInfo" style="font-size:1.2rem;font-weight:700"></div>
         </div>
       </section>
+      <section class="card" style="padding:14px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <h3 style="margin:0">My Reports</h3>
+          <span class="muted small" style="cursor:pointer;color:var(--accent)" onclick="navigate('myReports')">View all ›</span>
+        </div>
+        <div id="rewardReports"><p class="muted small">Loading…</p></div>
+      </section>
       <section class="card" style="padding:14px">
         <h3 style="margin:0 0 8px">Badges &amp; Levels</h3>
         <div id="rewardBadges"><p class="muted small">Loading…</p></div>
@@ -1763,6 +1771,7 @@ async function claimChallenge(code) {
 async function loadRewardsDetail() {
   try {
     const data = await api("/api/me/points");
+    loadRewardReports();
     const lv = $("#levelInfo");
     if (lv && data.level) lv.textContent = (data.level.name || "New Spider") + (data.level.min != null ? " (" + data.level.min + "–" + (data.level.max ?? "∞") + " SP)" : "");
     // badges
@@ -1793,6 +1802,124 @@ async function loadRewardsDetail() {
       : '<p class="muted small">No transactions yet.</p>';
   } catch (e) {}
 }
+/* ── My Reports helpers ─────────────────────────────────────────────── */
+function reportStatus(r) {
+  const st = String(r.status || "Pending");
+  if (r.flagged === 1 || st === "Disputed" || st === "Expired" || st === "Rejected") return { label: "Rejected", cls: "rejected" };
+  if (st === "Accepted") return { label: "Accepted", cls: "accepted" };
+  if (st === "Confirmed") return { label: "Confirmed", cls: "confirmed" };
+  return { label: "Pending", cls: "pending" };
+}
+function reportItemHTML(r) {
+  const st = reportStatus(r);
+  const when = r.submitted_at ? new Date(r.submitted_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const obs = r.observed_at ? new Date(r.observed_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const conf = r.confidence ? `<span class="rp-conf">${String(r.confidence).toUpperCase()}</span>` : "";
+  return `<div class="rp-item">
+    <div class="rp-head">
+      <div class="rp-title">${r.faculty || "Faculty"} <span class="rp-at">at</span> ${r.location || "—"}</div>
+      <span class="rp-pill ${st.cls}">${st.label}</span>
+    </div>
+    <div class="rp-sub">${obs ? "Seen " + obs : ""}${when ? " · Submitted " + when : ""}${conf ? " · " + conf : ""}</div>
+    ${r.note ? `<div class="rp-note">“${r.note}”</div>` : ""}
+  </div>`;
+}
+function reportEmptyHTML(title, sub) {
+  return `<div class="empty-state">
+    <img src="/static/images/logo-192.png" alt="" />
+    <div class="empty-title">${title}</div>
+    <div class="empty-sub">${sub}</div>
+    <button class="btn" style="margin-top:12px" onclick="navigate('report')">📍 Report a Location</button>
+  </div>`;
+}
+async function loadRewardReports() {
+  const box = $("#rewardReports");
+  if (!box) return;
+  let reps = [];
+  try { reps = await api("/api/me/reports"); } catch (e) {}
+  reps = Array.isArray(reps) ? reps : [];
+  if (!reps.length) {
+    box.innerHTML = reportEmptyHTML("No reports yet", "Spot a faculty member on campus and report their location to earn Spider Credits.");
+    return;
+  }
+  const accepted = reps.filter(r => reportStatus(r).cls === "accepted").length;
+  const pending = reps.filter(r => reportStatus(r).cls === "pending" || reportStatus(r).cls === "confirmed").length;
+  const rejected = reps.filter(r => reportStatus(r).cls === "rejected").length;
+  box.innerHTML = `
+    <div class="rp-stats">
+      <div class="rp-stat"><div class="rp-num" style="color:var(--accent)">${reps.length}</div><div class="rp-lab">Total</div></div>
+      <div class="rp-stat"><div class="rp-num" style="color:var(--ok)">${accepted}</div><div class="rp-lab">Accepted</div></div>
+      <div class="rp-stat"><div class="rp-num" style="color:var(--warn)">${pending}</div><div class="rp-lab">Awaiting</div></div>
+      <div class="rp-stat"><div class="rp-num" style="color:var(--muted)">${rejected}</div><div class="rp-lab">Rejected</div></div>
+    </div>
+    <div style="margin-top:10px">${reps.slice(0, 3).map(reportItemHTML).join("")}</div>
+    <button class="btn ghost small" style="width:100%;margin-top:10px" onclick="navigate('myReports')">View all ${reps.length} report${reps.length > 1 ? "s" : ""}</button>
+  `;
+}
+async function renderMyReports() {
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('profile')" style="cursor:pointer">←</span><span style="font-weight:700">My Reports</span></div><button class="btn small" onclick="navigate('report')">+ Report</button></div>
+    <main style="padding:8px"><p class="muted small">Loading…</p></main>
+    ${renderBottomNav("myReports")}
+  `;
+  let reps = [];
+  try { reps = await api("/api/me/reports"); } catch (e) {}
+  reps = Array.isArray(reps) ? reps : [];
+  state._myReports = reps;
+  state._myReportsFilter = "all";
+  const renderList = (filter) => {
+    const box = $("#myReportsList");
+    if (!box) return;
+    const filtered = filter === "all" ? reps : reps.filter(r => {
+      const c = reportStatus(r).cls;
+      if (filter === "pending") return c === "pending" || c === "confirmed";
+      return c === filter;
+    });
+    box.innerHTML = filtered.length ? filtered.map(reportItemHTML).join("") : `<p class="muted small" style="text-align:center;padding:12px">No ${filter === "all" ? "" : filter + " "}reports.</p>`;
+  };
+  const accepted = reps.filter(r => reportStatus(r).cls === "accepted").length;
+  const pending = reps.filter(r => reportStatus(r).cls === "pending" || reportStatus(r).cls === "confirmed").length;
+  const rejected = reps.filter(r => reportStatus(r).cls === "rejected").length;
+  $("app").innerHTML = `
+    <div class="top"><div style="display:flex;align-items:center;gap:10px"><span onclick="navigate('profile')" style="cursor:pointer">←</span><span style="font-weight:700">My Reports</span></div><button class="btn small" onclick="navigate('report')">+ Report</button></div>
+    <main style="padding:8px">
+      ${reps.length ? `
+      <section class="card" style="padding:14px;margin-bottom:12px">
+        <div class="rp-stats" style="margin-top:0">
+          <div class="rp-stat"><div class="rp-num" style="color:var(--accent)">${reps.length}</div><div class="rp-lab">Total</div></div>
+          <div class="rp-stat"><div class="rp-num" style="color:var(--ok)">${accepted}</div><div class="rp-lab">Accepted</div></div>
+          <div class="rp-stat"><div class="rp-num" style="color:var(--warn)">${pending}</div><div class="rp-lab">Awaiting</div></div>
+          <div class="rp-stat"><div class="rp-num" style="color:var(--muted)">${rejected}</div><div class="rp-lab">Rejected</div></div>
+        </div>
+      </section>
+      <div class="chips" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">
+        <div class="chip active" data-f="all" onclick="filterMyReports('all',this)">All</div>
+        <div class="chip" data-f="accepted" onclick="filterMyReports('accepted',this)">Accepted</div>
+        <div class="chip" data-f="pending" onclick="filterMyReports('pending',this)">Awaiting</div>
+        <div class="chip" data-f="rejected" onclick="filterMyReports('rejected',this)">Rejected</div>
+      </div>
+      <section class="card" style="padding:6px 14px"><div id="myReportsList"></div></section>` : `
+      <section class="card" style="padding:14px">
+        ${reportEmptyHTML("No reports yet", "You haven't submitted any faculty location reports yet. Help classmates find faculty and earn Spider Credits.")}
+      </section>`}
+    </main>
+    ${renderBottomNav("myReports")}
+  `;
+  if (reps.length) renderList("all");
+}
+function filterMyReports(filter, el) {
+  if (el) { el.parentElement.querySelectorAll(".chip").forEach(c => c.classList.remove("active")); el.classList.add("active"); }
+  const reps = state._myReports || [];
+  const box = $("#myReportsList");
+  if (!box) return;
+  const filtered = filter === "all" ? reps : reps.filter(r => {
+    const c = reportStatus(r).cls;
+    if (filter === "pending") return c === "pending" || c === "confirmed";
+    return c === filter;
+  });
+  box.innerHTML = filtered.length ? filtered.map(reportItemHTML).join("") : `<p class="muted small" style="text-align:center;padding:12px">No ${filter === "all" ? "" : filter + " "}reports.</p>`;
+}
+
 // Screen 11: Leaderboard
 function showLeaderboard() {
   renderScreen("leaderboard");
@@ -1845,8 +1972,8 @@ function renderProfile() {
       </section>
       <section class="card" style="padding:0;overflow:hidden">
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="navigate('activity')"><span style="color:var(--accent)">📋</span><span style="flex:1">My Activity</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">📍</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)"><span style="color:var(--accent)">🎗️</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="navigate('myReports')"><span style="color:var(--accent)">📍</span><span style="flex:1">My Reports</span><span style="color:var(--muted)">›</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="navigate('rewards')"><span style="color:var(--accent)">🎗️</span><span style="flex:1">Rewards History</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer" onclick="showAccountSettings()"><span style="color:var(--accent)">⚙️</span><span style="flex:1">Account Settings</span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer" onclick="window.open('https://www.instagram.com/rohithinnit/','_blank')"><span style="color:var(--accent)">❓</span><span style="flex:1">Help & Support<br><span style="color:var(--muted);font-size:.8rem">Instagram: https://www.instagram.com/rohithinnit/</span></span><span style="color:var(--muted)">›</span></div>
         <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer" onclick="showAbout()"><span style="color:var(--accent)">ℹ️</span><span style="flex:1">About PeriTracker</span><span style="color:var(--muted)">›</span></div>
