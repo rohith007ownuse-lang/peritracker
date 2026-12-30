@@ -129,6 +129,31 @@ body{background-color:var(--bg);background-image:linear-gradient(rgba(8,8,8,0.72
 .grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:640px){.grid-3,.grid-2{grid-template-columns:repeat(2,minmax(0,1fr));}}
-.card{color:var(--text)}
+.card{color:var(--text);min-width:0;overflow-wrap:break-word;word-break:break-word}
+.panel, section, li{min-width:0;overflow-wrap:break-word;word-break:break-word}
+.muted{color:var(--muted)}
+.small{font-size:.85rem}
+h2,h3{line-height:1.25;overflow-wrap:break-word;word-break:break-word}
 .nav-center-label{font-size:.55rem;line-height:1;margin-top:2px;font-weight:700;letter-spacing:.02em}
 .nav-center{flex-direction:column;gap:2px}
+
+/* Feature grid cards: never let labels spill outside their box */
+#featureGrid{min-width:0}
+#featureGrid>.card{min-width:0;overflow:hidden}
+#featureGrid>.card>div:last-child{min-width:0;flex:1 1 auto;overflow-wrap:break-word;word-break:break-word}
+#featureGrid .card div{max-width:100%}
+@media(max-width:640px){
+  #featureGrid{gap:8px!important}
+  #featureGrid>.card{flex-direction:column!important;align-items:center!important;text-align:center;gap:6px!important;padding:10px 8px!important}
+  #featureGrid>.card>div:last-child{flex:none;width:100%}
+  #featureGrid>.card>div:first-child{width:36px!important;height:36px!important;font-size:1.05rem!important}
+  #featureGrid>.card>div:last-child>div:first-child{font-size:.85rem!important;line-height:1.2}
+  #featureGrid>.card>div:last-child>div:last-child{font-size:.72rem!important;line-height:1.25}
+}
+
+/* Lost & Found / Help Desk list items */
+.lf-item{padding:10px 0;border-bottom:1px solid var(--line);text-align:left;min-width:0}
+.lf-item:last-child{border-bottom:0}
+.lf-item .lf-title{font-weight:600;font-size:.95rem;overflow-wrap:anywhere;word-break:break-word}
+.lf-item .lf-meta{color:var(--muted);font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
+.lf-item .lf-desc{font-size:.88rem;color:var(--text);margin-top:2px;overflow-wrap:anywhere}

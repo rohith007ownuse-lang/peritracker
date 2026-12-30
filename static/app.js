@@ -550,7 +550,7 @@ async function renderLostFound() {
         </section>
         <section class="card" style="padding:12px">
           <h3 style="margin:0 0 8px">Open items</h3>
-          ${list.length ? list.map(i => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="font-weight:600">${i.kind.toUpperCase()}: ${i.title}</div><div class="muted small">${i.description || ''} ${i.location ? '· ' + i.location : ''}</div><div class="muted small">by ${i.reporter} · ${new Date(i.created_at).toLocaleDateString()}</div></div>`).join('') : '<p class="muted small">No open items.</p>'}
+          ${list.length ? list.map(i => `<div class="lf-item"><div class="lf-title">${String(i.kind || '').toUpperCase()}: ${i.title}</div>${i.description ? `<div class="lf-desc">${i.description}</div>` : ''}${i.location ? `<div class="lf-meta">Location: ${i.location}</div>` : ''}<div class="lf-meta">by ${i.reporter} · ${new Date(i.created_at).toLocaleDateString()}</div></div>`).join('') : '<p class="muted small">No open items.</p>'}
         </section>
       </main>
       ${renderBottomNav("lostFound")}
@@ -596,7 +596,7 @@ async function renderHelpDesk() {
         </section>
         <section class="card" style="padding:12px">
           <h3 style="margin:0 0 8px">My tickets</h3>
-          ${list.length ? list.map(t => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="font-weight:600">${t.subject} <span class="muted small">(${t.status})</span></div><div class="muted small">${t.category} · ${new Date(t.created_at).toLocaleDateString()}</div>${t.reply ? '<div class="muted small">Reply: ' + t.reply + '</div>' : ''}</div>`).join('') : '<p class="muted small">No tickets yet.</p>'}
+          ${list.length ? list.map(t => `<div class="lf-item"><div class="lf-title">${t.subject} <span class="muted small">(${t.status})</span></div><div class="lf-meta">${t.category} · ${new Date(t.created_at).toLocaleDateString()}</div>${t.reply ? `<div class="lf-meta">Reply: ${t.reply}</div>` : ''}</div>`).join('') : '<p class="muted small">No tickets yet.</p>'}
         </section>
       </main>
       ${renderBottomNav("helpDesk")}

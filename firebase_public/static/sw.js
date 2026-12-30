@@ -1,4 +1,4 @@
-const CACHE_NAME = "peritracker-v40";
+const CACHE_NAME = "peritracker-v41";
 const PRECACHE_URLS = [
   "/static/style.css",
   "/static/app.js",
