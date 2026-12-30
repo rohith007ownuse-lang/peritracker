@@ -261,7 +261,7 @@ function renderHome() {
     <div class="top">
       <div style="display:flex;align-items:center;gap:10px">
         ${avatarHTML((state.user||{}).profile_picture, name, 40)}
-        <div>
+        <div class="home-top-info">
           <div style="font-weight:700">Hello, ${name}! 🔥</div>
           <div style="color:var(--muted);font-size:.85rem">${dept} • ${year}</div>
           <div style="color:var(--gold);font-size:.8rem;font-weight:600">Credits: ${state.credits || 0}</div>
