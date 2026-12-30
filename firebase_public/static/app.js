@@ -160,9 +160,8 @@ function navigate(screen) {
 function showSplash() {
   $("app").innerHTML = `
     <div class="splash" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px">
-      <div style="margin-bottom:12px"><span style="font-size:36px">🕷️</span></div>
-      <h1 style="font-family:serif;font-size:2.4rem;margin:0">SPIDER</h1>
-      <h1 style="font-family:serif;font-size:2.4rem;margin:0;color:var(--accent)">TRACKER</h1>
+      <img src="/static/images/logo-192.png" alt="PeriTracker" class="splash-logo">
+      <h1 style="font-size:2.2rem;letter-spacing:.06em;margin:14px 0 0">PERI<span style="color:var(--accent)">TRACKER</span></h1>
       <p style="color:var(--muted);margin:8px 0 24px">Student-Powered Campus Navigation</p>
       <div style="width:100%;max-width:320px;height:180px;background:linear-gradient(180deg,#1a1a1a,#0b0b10);border:1px solid var(--line);border-radius:var(--radius);display:flex;align-items:flex-end;justify-content:center;padding:12px;margin-bottom:24px;position:relative;overflow:hidden">
         <div style="position:absolute;top:10px;left:10px;right:10px;height:60%;background:radial-gradient(circle at 50% 0%, rgba(225,6,19,0.25), transparent 70%)"></div>
@@ -183,11 +182,11 @@ function showLogin() {
 }
 function renderLogin() {
   $("app").innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span></div></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span></div></div>
     <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
       <section class="panel" id="authPanel" style="width:100%;max-width:420px">
         <div style="text-align:center;margin-bottom:16px">
-          <div style="font-size:28px;margin-bottom:6px">🕷️</div>
+          <img src="/static/images/logo-192.png" alt="PeriTracker" class="auth-logo">
           <h2 style="margin:0">PERITRACKER</h2>
         </div>
         <h2 style="margin:0 0 4px">Welcome Back!</h2>
@@ -221,11 +220,11 @@ function showRegister() {
 }
 function renderRegister() {
   $("app").innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span></div></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span></div></div>
     <main style="display:flex;flex-direction:column;align-items:center;padding-top:24px">
       <section class="panel" id="authPanel" style="width:100%;max-width:420px">
         <div style="text-align:center;margin-bottom:16px">
-          <div style="font-size:28px;margin-bottom:6px">🕷️</div>
+          <img src="/static/images/logo-192.png" alt="PeriTracker" class="auth-logo">
           <h2 style="margin:0">PERITRACKER</h2>
         </div>
         <h2 style="margin:0 0 4px">Create Account</h2>
@@ -272,7 +271,7 @@ function renderHome() {
     <main>
       <div id="homeBanner"></div>
       <section id="rewardsOverview" class="card" style="padding:14px;margin-bottom:12px;border:1px solid var(--accent)">
-        <div style="font-weight:700;margin-bottom:8px">🕷️ Spider Rewards</div>
+        <div style="font-weight:700;margin-bottom:8px"><img src="/static/images/logo-192.png" alt="" class="tiny-logo">Spider Rewards</div>
         <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
           <div><span style="color:var(--muted);font-size:.8rem">Spider Credits</span><div id="ovCredits" style="font-weight:700;color:var(--gold)">—</div></div>
           <div><span style="color:var(--muted);font-size:.8rem">Spider Tokens</span><div id="ovTokens" style="font-weight:700;color:var(--ok)">—</div></div>
@@ -297,7 +296,7 @@ function renderHome() {
       </div>
       <div id="homeSearchResults" style="margin-bottom:10px"></div>
       <section class="panel" style="background:linear-gradient(135deg,var(--card),#1a0a0e);border:1px solid var(--accent);display:flex;align-items:center;gap:12px">
-        <div style="font-size:32px">🕷️</div>
+        <img src="/static/images/logo-192.png" alt="" class="home-logo">
         <div>
           <div style="font-weight:700">PERITRACKER</div>
           <div style="color:var(--muted);font-size:.85rem">Find • Report • Locate</div>
@@ -695,7 +694,7 @@ async function renderAdminPanel() {
   if (!isAdmin()) { toast("Admin only"); navigate('profile'); return; }
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Admin Panel</span></div></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span><span class="muted small">Admin Panel</span></div></div>
     <main style="padding:12px">
       <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
         <button class="btn small" onclick="switchAdminTab('faculty')">Faculty</button>
@@ -1083,7 +1082,7 @@ async function renderCampusUpdates() {
   const app = $("#app");
   const isEditor = isAdmin() || (state.user && state.user.role === "campus_editor");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Campus Updates</span></div></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span><span class="muted small">Campus Updates</span></div></div>
     <main style="padding:12px">
       <section class="panel" style="margin-bottom:12px">
         <h3 style="margin:0 0 8px">Submit an Update</h3>
@@ -1215,7 +1214,7 @@ async function deleteAdminBuilding(id) {
 async function renderNotifications() {
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Notifications</span></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span><span class="muted small">Notifications</span></div>
       <button class="btn ghost small" onclick="markAllNotifsRead()">Mark all read</button>
     </div>
     <main style="padding:12px"><div id="notifList"><p class="muted">Loading…</p></div></main>
@@ -1275,7 +1274,7 @@ async function sendBroadcast() {
 async function renderEvents() {
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Events</span></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span><span class="muted small">Events</span></div>
       ${isAdmin() ? '<button class="btn small" onclick="showCreateEvent()">+ Event</button>' : ''}
     </div>
     <main style="padding:12px"><div id="evList"><p class="muted">Loading…</p></div></main>
@@ -1325,7 +1324,7 @@ async function renderMapEditor() {
   if (!isAdmin()) { toast("Admin only"); navigate('map'); return; }
   const app = $("#app");
   app.innerHTML = `
-    <div class="top"><div class="brand"><span>🕷️ PeriTracker</span><span class="muted small">Map Editor</span></div></div>
+    <div class="top"><div class="brand"><span><img src="/static/images/logo-192.png" alt="" class="brand-logo">PeriTracker</span><span class="muted small">Map Editor</span></div></div>
     <main style="padding:12px">
       <p class="muted small">Drag rectangles to move, drag the yellow handle to resize. Add new, edit name/kind, delete. Click Save to persist.</p>
       <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">

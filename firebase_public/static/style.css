@@ -157,3 +157,11 @@ h2,h3{line-height:1.25;overflow-wrap:break-word;word-break:break-word}
 .lf-item .lf-title{font-weight:600;font-size:.95rem;overflow-wrap:anywhere;word-break:break-word}
 .lf-item .lf-meta{color:var(--muted);font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
 .lf-item .lf-desc{font-size:.88rem;color:var(--text);margin-top:2px;overflow-wrap:anywhere}
+
+/* Brand logo */
+.brand>span:first-child{display:flex;align-items:center;gap:7px;min-width:0}
+.brand-logo{width:26px;height:26px;border-radius:7px;object-fit:cover;flex-shrink:0;box-shadow:0 0 10px rgba(225,6,19,.45)}
+.auth-logo{display:block;width:78px;height:78px;border-radius:20px;object-fit:cover;margin:0 auto 4px;box-shadow:0 8px 26px rgba(225,6,19,.45)}
+.splash-logo{display:block;width:112px;height:112px;border-radius:26px;object-fit:cover;box-shadow:0 10px 34px rgba(225,6,19,.5)}
+.home-logo{display:block;width:54px;height:54px;border-radius:14px;object-fit:cover;flex-shrink:0}
+.tiny-logo{display:inline-block;width:20px;height:20px;border-radius:5px;object-fit:cover;vertical-align:-3px;margin-right:5px}
