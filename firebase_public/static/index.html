@@ -121,11 +121,12 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=22"></script>
+<script>window.PERITRACKER_API_BASE = "https://peritracker-api.onrender.com";</script>
+<script src="/static/app.js?v=23"></script>
 <script>
   // Service Worker registration
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/static/sw.js?v=38").catch(() => {});
+    navigator.serviceWorker.register("/static/sw.js?v=39").catch(() => {});
   }
 </script>
 </body>

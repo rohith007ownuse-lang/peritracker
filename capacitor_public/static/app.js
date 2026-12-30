@@ -1,5 +1,8 @@
 "use strict";
 
+/* Backend URL. Firebase Hosting serves this file; the API runs on Render. */
+const API_BASE = (window.PERITRACKER_API_BASE || "").replace(/\/$/, "");
+
 /* ── THEME ────────────────────────────────────────────────────────────── */
 document.documentElement.style.setProperty(
   "--bg",
@@ -1613,9 +1616,9 @@ function showReport() {
 function renderReport() {
   const fac = state.reportFaculty;
   Promise.all([
-    fetch("/api/faculty", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
-    fetch("/api/locations", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
-    fetch("/api/buildings", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+    fetch(API_BASE + "/api/faculty", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+    fetch(API_BASE + "/api/locations", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
+    fetch(API_BASE + "/api/buildings", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()).catch(() => []),
   ]).then(([facs, locs, buildings]) => {
     const facultyList = Array.isArray(facs) ? facs : [];
     const locationList = Array.isArray(locs) ? locs : [];
@@ -1909,8 +1912,6 @@ function renderAnnouncements() {
 }
 
 /* ── API ──────────────────────────────────────────────────────────────── */
-const API_BASE = ""; // same origin
-
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json" };
   if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -2034,8 +2035,8 @@ async function doCampusSearch() {
 function loadHomeData() {
   // fetch faculty nearby, reports, etc.
   Promise.allSettled([
-    fetch("/api/me", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()),
-    fetch("/api/leaderboard").then(r => r.json()),
+    fetch(API_BASE + "/api/me", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r => r.json()),
+    fetch(API_BASE + "/api/leaderboard").then(r => r.json()),
   ]).then(([meRes, lbRes]) => {
     const meFac = (meRes.status === "fulfilled") ? meRes.value : {};
     const recentReports = (lbRes.status === "fulfilled") ? (lbRes.value || []) : [];
@@ -2116,7 +2117,7 @@ function loadHomeData() {
       updates.innerHTML = html;
     }
     // pinned announcements banner
-    fetch("/api/announcements", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r=>r.json()).then(anns => {
+    fetch(API_BASE + "/api/announcements", { headers: state.token ? { Authorization: "Bearer " + state.token } : {} }).then(r=>r.json()).then(anns => {
       const pinned = (anns||[]).filter(a=>a.pinned);
       const hb = $("#homeBanner");
       if (hb && pinned.length) {
@@ -2191,7 +2192,7 @@ async function renderMapSVG() {
 
 /* ── BUILDING CONTENT ──────────────────────────────────────────────── */
 function loadBuildingContent(buildingId) {
-  fetch("/buildings/" + buildingId).then(r => r.json()).then(b => {
+  fetch(API_BASE + "/api/buildings/" + buildingId).then(r => r.json()).then(b => {
     const content = $("#buildingContent");
     if (!content) return;
     if (b.id === "admin") {
@@ -2224,7 +2225,7 @@ function loadBuildingContent(buildingId) {
 
 /* ── FACULTY DIRECTORY ──────────────────────────────────────────────── */
 function renderFacultyList() {
-  fetch("/api/faculty").then(r => r.json()).then(fac => {
+  fetch(API_BASE + "/api/faculty").then(r => r.json()).then(fac => {
     const list = $("#facList");
     if (!list) return;
     let html = "";
@@ -2295,7 +2296,7 @@ function loadLeaderboard(period) {
   let url = "/api/leaderboard";
   if (period === "week") { const d = new Date(Date.now() - 7*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
   else if (period === "month") { const d = new Date(Date.now() - 30*24*60*60*1000); url += "?since=" + encodeURIComponent(d.toISOString()); }
-  fetch(url).then(r => r.json()).then(data => {
+  fetch(API_BASE + url).then(r => r.json()).then(data => {
     const body = $("#lbBody");
     if (!body) return;
     const rows = Array.isArray(data) ? data : [];

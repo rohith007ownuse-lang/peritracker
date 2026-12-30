@@ -44,3 +44,4 @@ android/capacitor-cordova-android-plugins/build/
 ios/App/Pods/
 ios/App/build/
 *.apk
+.render-api-key
